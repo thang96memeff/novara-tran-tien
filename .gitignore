@@ -1,0 +1,12 @@
+.pio/
+.pio-idf/
+build/
+managed_components/
+managed_components
+sdkconfig
+sdkconfig.old
+sdkconfig.es3c28p
+dependencies.lock
+__pycache__/
+*.pyc
+.DS_Store
