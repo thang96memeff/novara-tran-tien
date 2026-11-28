@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.c" "es3c28p_hw.c" "ble_nav.c" "font_vn_16.c" "font_vn_14.c" "font_vn_12.c"
+    SRCS "main.c" "es3c28p_hw.c" "offline_nvm.c" "ble_nav.c" "font_vn_16.c" "font_vn_14.c" "font_vn_12.c"
     INCLUDE_DIRS "."
     EMBED_FILES "streets.bin" "route.bin"
     REQUIRES
@@ -14,6 +14,7 @@ idf_component_register(
         esp_driver_spi
         esp_driver_uart
         esp_lcd
+        esp_partition
         esp_timer
         fatfs
         nvs_flash
