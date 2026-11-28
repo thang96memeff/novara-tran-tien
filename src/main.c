@@ -47,9 +47,10 @@
 
 #include "es3c28p_hw.h"
 #include "offline_nvm.h"
+#include "flash_pak.h"
 #include "ble_nav.h"
 
-static const char *TAG = "novara_v3";
+static const char *TAG = "novara_v31";
 
 // ===== Thẻ nhớ MicroSD (SDMMC SDIO 1-bit) =====
 #define SD_FREQ_KHZ       20000
@@ -65,8 +66,10 @@ static const char *TAG = "novara_v3";
 #define TILE              256
 #define ZOOM_MIN          14
 #define ZOOM_MAX          17
-#define FALLBACK_LAT      12.4892447
-#define FALLBACK_LON      108.0607897
+#define FALLBACK_LAT      12.6845000
+#define FALLBACK_LON      108.0505000
+#define BMT_CENTER_LAT    12.6845000
+#define BMT_CENTER_LON    108.0505000
 #define START_ZOOM        15
 #define MARK_X            (LCD_W / 2)
 #define MARK_Y            (LCD_H * 65 / 100)
@@ -124,8 +127,10 @@ static int bc_count, bc_head;
 static double bc_last_lat, bc_last_lon;
 static bool bc_has_last;
 
-// ===== 3 Điểm yêu thích đã ghim (lưu NVS) =====
-#define MAX_WAYPOINTS 3
+// ===== 3 Điểm ghim nhanh (Tab Xe/Ghim) + 16 Địa điểm đã lưu & Lịch sử (lưu bền vững NVS Flash) =====
+#define MAX_WAYPOINTS     3
+#define MAX_SAVED_PLACES  16
+#define DEST_CAT_SAVED    8
 typedef struct {
     bool valid;
     double lat;
@@ -134,6 +139,18 @@ typedef struct {
 static waypoint_t waypoints[MAX_WAYPOINTS];
 static const char *WP_NAMES[MAX_WAYPOINTS] = { "Nhà", "Bãi xe", "Điểm 3" };
 static int active_wp = -1;
+
+typedef struct {
+    uint8_t valid;
+    uint8_t tag;      // 0=Nhà, 1=Bãi xe, 2=Cơ quan, 3=Quán, 4=Xăng, 5=Yêu thích, 6=Lịch sử
+    uint8_t pinned;   // 1 = người dùng chủ động lưu, 0 = tự động lưu lịch sử đi đường
+    uint8_t _pad;
+    double lat;
+    double lon;
+    char name[48];
+} saved_place_t;
+static saved_place_t saved_places[MAX_SAVED_PLACES];
+static const char *SAVED_TAGS[7] = { "Nhà", "Bãi xe", "Cơ quan", "Quán", "Xăng", "Lưu", "Lịch sử" };
 
 // ===== Thành phần UI chính =====
 static lv_obj_t *map_img;
@@ -171,19 +188,22 @@ static lv_obj_t *hud_nav_bar, *hud_nav_lbl;
 static lv_obj_t *hud_trip_val, *hud_max_val, *hud_avg_val, *hud_odo_val;
 static lv_obj_t *hud_light_btn_lbl, *hud_btn_light;
 
-// UI Trình chọn Điểm đến & Chỉ đường Offline (514 POI + Chấm đích trên bản đồ)
+// UI Trình chọn Điểm đến, Lưu địa điểm & Chỉ đường Offline (Đã lưu + 514 POI + Chấm bản đồ)
 #define DEST_ROWS 5
-static lv_obj_t *dest_panel, *dest_cat_lbl, *dest_page_lbl, *dest_cancel_btn;
+static lv_obj_t *dest_panel, *dest_cat_lbl, *dest_saved_btn_lbl, *dest_page_lbl, *dest_cancel_btn;
 static lv_obj_t *dest_row_btns[DEST_ROWS], *dest_row_lbls[DEST_ROWS];
 static lv_obj_t *dest_confirm_box, *dest_confirm_title, *dest_confirm_info;
+static lv_obj_t *dest_cfm_btn3, *dest_cfm_btn3_lbl, *dest_cfm_btn4, *dest_cfm_btn4_lbl;
 static lv_obj_t *pick_cross_h, *pick_cross_v, *pick_bar;
 static bool pick_mode;
-static int dest_cat = 7;             // 7 = Tất cả
+static int dest_cat = 7;             // 0..6=POI, 7=Tất cả POI, 8=Đã lưu
 static int dest_page = 0;
 static uint16_t *dest_ids;
 static int dest_total;
 static double picked_lat, picked_lon;
 static char picked_name[72];
+static int picked_saved_idx = -1;    // >= 0 nếu đang xem 1 mục trong danh sách Đã lưu
+static uint8_t picked_poi_tag = 5;
 
 // UI Trung tâm Điều khiển 4 Tab
 static lv_obj_t *menu_panel;
@@ -195,10 +215,11 @@ static lv_obj_t *rad_siren_btn, *rad_siren_lbl;
 static lv_obj_t *rad_tone_lbl, *rad_vol_lbl, *rad_dur_lbl;
 static lv_obj_t *veh_light_btn, *veh_light_lbl, *veh_trip_lbl;
 static lv_obj_t *wp_row_lbl[MAX_WAYPOINTS], *wp_go_btn_lbl[MAX_WAYPOINTS];
-static lv_obj_t *cfg_theme_lbl, *cfg_autonight_lbl, *cfg_sound_lbl, *cfg_spd_lbl, *cfg_led_lbl;
+static lv_obj_t *cfg_theme_lbl, *cfg_autonight_lbl, *cfg_sound_lbl, *cfg_spd_lbl, *cfg_led_lbl, *cfg_region_lbl;
 static lv_obj_t *cfg_sys_lbl;
 
 // Forward declarations
+static volatile bool sd_ok;
 static void log_event(const char *fmt, ...);
 static void update_status(void);
 static void layout_tiles(void);
@@ -210,10 +231,15 @@ static void menu_open_tab(int tab);
 static void menu_close(void);
 static void dest_open(void);
 static void dest_close(void);
+static void dest_refresh_list(void);
 static void pick_mode_set(bool on);
 static void show_toast(const char *msg, uint32_t col_hex, int ms);
 static bool start_offline_route(double to_lat, double to_lon, const char *dest_name, bool start_sim, bool is_reroute);
 static bool streets_render_tile(int z, int tx, int ty, bool night, uint16_t *dst);
+static const char *current_street(double lat, double lon, float heading, bool moving);
+static float dist_m(float la1, float lo1, float la2, float lo2);
+static void saved_add(double lat, double lon, const char *name, uint8_t tag, bool pinned);
+static int saved_count(void);
 
 // ---------- Lưu/đọc cấu hình NVS ----------
 static void app_prefs_load(void)
@@ -240,7 +266,128 @@ static void app_prefs_load(void)
             waypoints[i].lon = lo * 1e-7;
         }
     }
+    size_t blob_sz = sizeof(saved_places);
+    if (nvs_get_blob(h, "saved_v1", saved_places, &blob_sz) != ESP_OK || blob_sz != sizeof(saved_places)) {
+        memset(saved_places, 0, sizeof(saved_places));
+    }
     nvs_close(h);
+}
+
+static void saved_save_nvs_and_sd(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("nav", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, "saved_v1", saved_places, sizeof(saved_places));
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    if (sd_ok) {
+        mkdir(MOUNT_POINT "/navora", 0775);
+        FILE *f = fopen(MOUNT_POINT "/navora/saved_places.csv", "w");
+        if (f) {
+            fputs("tag,pinned,lat,lon,name\n", f);
+            for (int i = 0; i < MAX_SAVED_PLACES; i++) {
+                if (!saved_places[i].valid) continue;
+                fprintf(f, "%u,%u,%.7f,%.7f,%s\n",
+                        saved_places[i].tag, saved_places[i].pinned,
+                        saved_places[i].lat, saved_places[i].lon, saved_places[i].name);
+            }
+            fclose(f);
+        }
+    }
+}
+
+static int saved_count(void)
+{
+    int c = 0;
+    for (int i = 0; i < MAX_SAVED_PLACES; i++) if (saved_places[i].valid) c++;
+    return c;
+}
+
+static void saved_auto_name(double lat, double lon, char *out, size_t sz)
+{
+    const char *st = current_street(lat, lon, 0, false);
+    if (st && st[0]) {
+        strncpy(out, st, sz - 1);
+        out[sz - 1] = 0;
+        return;
+    }
+    if (nvm_is_ready() && nvm_contains_latlon(lat, lon)) {
+        uint16_t id = 0;
+        if (nvm_query_places(lat, lon, 7, &id, 1) > 0) {
+            double pla, plo; const char *nm;
+            if (nvm_get_place(id, &pla, &plo, NULL, &nm) && nm && nm[0] &&
+                dist_m((float)lat, (float)lon, (float)pla, (float)plo) < 350.0f) {
+                strncpy(out, nm, sz - 1);
+                out[sz - 1] = 0;
+                return;
+            }
+        }
+    }
+    snprintf(out, sz, "Điểm lưu #%d", saved_count() + 1);
+}
+
+static void saved_add(double lat, double lon, const char *name, uint8_t tag, bool pinned)
+{
+    char clean[48];
+    if (name && name[0]) { strncpy(clean, name, sizeof(clean) - 1); clean[sizeof(clean) - 1] = 0; }
+    else saved_auto_name(lat, lon, clean, sizeof(clean));
+    if (tag > 6) tag = 5;
+
+    // Kiểm tra trùng (cùng tên hoặc cách nhau < 25m) để cập nhật thay vì nhân bản
+    int exist = -1;
+    for (int i = 0; i < MAX_SAVED_PLACES; i++) {
+        if (!saved_places[i].valid) continue;
+        if (strcmp(saved_places[i].name, clean) == 0 ||
+            dist_m((float)lat, (float)lon, (float)saved_places[i].lat, (float)saved_places[i].lon) < 25.0f) {
+            exist = i;
+            break;
+        }
+    }
+    saved_place_t item = {
+        .valid = 1,
+        .tag = tag,
+        .pinned = pinned ? 1 : 0,
+        ._pad = 0,
+        .lat = lat,
+        .lon = lon,
+    };
+    strncpy(item.name, clean, sizeof(item.name) - 1);
+    if (exist >= 0) {
+        if (saved_places[exist].pinned && !pinned) {
+            // Không ghi đè mục người dùng đã ghim bằng bản ghi lịch sử
+            item.pinned = 1;
+            item.tag = saved_places[exist].tag;
+        }
+        for (int i = exist; i + 1 < MAX_SAVED_PLACES; i++) saved_places[i] = saved_places[i + 1];
+        saved_places[MAX_SAVED_PLACES - 1].valid = 0;
+    }
+
+    // Chèn mục chủ động lưu (pinned) lên đầu; mục lịch sử chèn ngay sau nhóm pinned
+    int pos = 0;
+    if (!item.pinned) {
+        while (pos < MAX_SAVED_PLACES && saved_places[pos].valid && saved_places[pos].pinned) pos++;
+    }
+    if (pos >= MAX_SAVED_PLACES) pos = MAX_SAVED_PLACES - 1;
+    for (int i = MAX_SAVED_PLACES - 1; i > pos; i--) saved_places[i] = saved_places[i - 1];
+    saved_places[pos] = item;
+    saved_save_nvs_and_sd();
+}
+
+static void saved_delete(int idx)
+{
+    if (idx < 0 || idx >= MAX_SAVED_PLACES || !saved_places[idx].valid) return;
+    for (int i = idx; i + 1 < MAX_SAVED_PLACES; i++) saved_places[i] = saved_places[i + 1];
+    saved_places[MAX_SAVED_PLACES - 1].valid = 0;
+    saved_save_nvs_and_sd();
+}
+
+static void saved_cycle_tag(int idx)
+{
+    if (idx < 0 || idx >= MAX_SAVED_PLACES || !saved_places[idx].valid) return;
+    saved_places[idx].tag = (saved_places[idx].tag + 1) % 6;   // Nhà -> Bãi xe -> Cơ quan -> Quán -> Xăng -> Lưu
+    saved_places[idx].pinned = 1;
+    saved_save_nvs_and_sd();
 }
 
 static void app_prefs_save_cfg(void)
@@ -1074,13 +1221,19 @@ static int load_tile(const int *key, uint8_t *dst, uint8_t *tmp)
         }
     }
 
-    // Tầng 2: Vẽ bản đồ Vector Offline nhúng trong Flash (Lâm Đồng 20 km - 192.465 đoạn, 2-5 ms/tile!)
+    // Tầng 2: Bản đồ ảnh HD NavESP nhúng trực tiếp trong Flash nội (Buôn Ma Thuột / Nguyễn Tất Thành - 651 tile!)
+    if (flash_pak_load_tile(key[1], key[2], key[3], night, dst, tmp)) {
+        last_load_ms = (int)((esp_timer_get_time() - t0) / 1000);
+        return LOAD_OK;
+    }
+
+    // Tầng 3: Bản đồ Vector Offline nhúng trong Flash (Lâm Đồng 20 km - 192.465 đoạn, 2-5 ms/tile!)
     if (nvm_render_tile(key[1], key[2], key[3], night, (uint16_t *)dst)) {
         last_load_ms = (int)((esp_timer_get_time() - t0) / 1000);
         return LOAD_OK;
     }
 
-    // Tầng 3: Vẽ mạng lưới đường phố từ streets.bin (Buôn Ma Thuột / Đắk Lắk - 1.085 đường!)
+    // Tầng 4: Vẽ mạng lưới đường phố từ streets.bin (Đắk Lắk mở rộng - 1.085 đường!)
     if (streets_render_tile(key[1], key[2], key[3], night, (uint16_t *)dst)) {
         last_load_ms = (int)((esp_timer_get_time() - t0) / 1000);
         return LOAD_OK;
@@ -1615,15 +1768,19 @@ static void route_unload(void)
 
 static void route_load_demo(void)
 {
-    // Nếu đang ở vùng Lâm Đồng (.nvm sẵn sàng), tự tính 1 tuyến thật trong Lâm Đồng để demo!
-    if (nvm_is_ready()) {
-        double fla, flo, tla, tlo;
+    // Nếu đang ở vùng Lâm Đồng (.nvm) -> tự tính tuyến A* thật trong Lâm Đồng;
+    // Nếu đang xem Buôn Ma Thuột (flashpak HD) -> chạy tuyến mẫu route.bin ngay trên nền bản đồ HD Buôn Ma Thuột!
+    double mla, mlo;
+    px_to_latlon(cx, cy, zoom, &mla, &mlo);
+    taskENTER_CRITICAL(&gps_lock);
+    bool hp = gps.have_pos; double gla = gps.lat, glo = gps.lon;
+    taskEXIT_CRITICAL(&gps_lock);
+    bool in_nvm = nvm_is_ready() && ((hp && nvm_contains_latlon(gla, glo)) || (!hp && nvm_contains_latlon(mla, mlo)));
+    if (in_nvm) {
+        double fla = (hp && nvm_contains_latlon(gla, glo)) ? gla : mla;
+        double flo = (hp && nvm_contains_latlon(gla, glo)) ? glo : mlo;
+        double tla, tlo;
         const char *dname = NULL;
-        taskENTER_CRITICAL(&gps_lock);
-        bool hp = gps.have_pos; double gla = gps.lat, glo = gps.lon;
-        taskEXIT_CRITICAL(&gps_lock);
-        if (hp && nvm_contains_latlon(gla, glo)) { fla = gla; flo = glo; }
-        else nvm_get_center(&fla, &flo, NULL);
         if (nvm_pick_demo_dest(fla, flo, &tla, &tlo, &dname)) {
             nvm_route_result_t res;
             if (nvm_find_route(fla, flo, tla, tlo, dname, &res, NULL, 0)) {
@@ -1654,7 +1811,7 @@ static void route_load_demo(void)
             }
         }
     }
-    // Fallback tuyến mẫu Buôn Ma Thuột (route.bin)
+    // Tuyến mẫu Buôn Ma Thuột / Nguyễn Tất Thành (chạy mượt ngay trên nền bản đồ HD Flash!)
     size_t len = route_bin_end - route_bin_start;
     route_unload();
     if (!route_parse(route_bin_start, len, &rt_pts, &rt_n, &rt_steps, &rt_nsteps)) return;
@@ -1790,7 +1947,17 @@ static void draw_route(void)
         }
     }
 
-    // 3. Vẽ các Điểm yêu thích đã ghim
+    // 3. Vẽ các Điểm yêu thích đã ghim & 16 Địa điểm đã lưu (NVS Flash)
+    for (int i = 0; i < MAX_SAVED_PLACES; i++) {
+        if (!saved_places[i].valid) continue;
+        double wx, wy;
+        latlon_to_px(saved_places[i].lat, saved_places[i].lon, zoom, &wx, &wy);
+        int lx = (int)lround(wx - ox), ly = (int)lround(wy - oy);
+        if (lx >= -10 && lx < COMP_W + 10 && ly >= -10 && ly < COMP_H + 10) {
+            comp_disc(lx, ly, 7, 0xFFFF);
+            comp_disc(lx, ly, 5, saved_places[i].pinned ? 0xFFE0 : 0xB81F);
+        }
+    }
     for (int i = 0; i < MAX_WAYPOINTS; i++) {
         if (!waypoints[i].valid) continue;
         double wx, wy;
@@ -2109,6 +2276,7 @@ static bool apply_offline_route_impl(double to_lat, double to_lon, const char *d
 
         route_ui_refresh();
         if (!is_reroute) {
+            saved_add(to_lat, to_lon, safe_name, 6, false);   // Tự động lưu vào Lịch sử
             char dbuf[24], msg[88];
             fmt_dist(dbuf, sizeof(dbuf), total_m);
             snprintf(msg, sizeof(msg), start_sim ? "Đang chạy thử SIM (%s)!" :
@@ -2164,6 +2332,7 @@ static bool apply_offline_route_impl(double to_lat, double to_lon, const char *d
         sim_build_from_route();
     }
     route_ui_refresh();
+    saved_add(to_lat, to_lon, safe_name, 6, false);   // Tự động lưu vào Lịch sử
     char dbuf[24], msg[88];
     fmt_dist(dbuf, sizeof(dbuf), total_m);
     snprintf(msg, sizeof(msg), "Dẫn hướng thẳng %s (%s)", compass_dir_vn(brg), dbuf);
@@ -2562,11 +2731,17 @@ static void trip_update(const gps_data_t *g, int64_t now)
     }
 }
 
-// ---------- Trình chọn Điểm đến 514 POI & Chấm bản đồ ----------
+// ---------- Trình chọn Điểm đến, Lưu địa điểm (16 mục NVS) & 514 POI ----------
 static void dest_refresh_list(void)
 {
     if (!dest_panel) return;
-    lv_label_set_text_fmt(dest_cat_lbl, "Loại: %s", nvm_category_name(dest_cat));
+    if (dest_cat == DEST_CAT_SAVED) {
+        lv_label_set_text_fmt(dest_cat_lbl, "Đã lưu (%d)", saved_count());
+        if (dest_saved_btn_lbl) lv_label_set_text(dest_saved_btn_lbl, "Xem POI");
+    } else {
+        lv_label_set_text_fmt(dest_cat_lbl, "%s", nvm_category_name(dest_cat));
+        if (dest_saved_btn_lbl) lv_label_set_text_fmt(dest_saved_btn_lbl, "Lưu(%d)", saved_count());
+    }
     if (route_on) lv_obj_remove_flag(dest_cancel_btn, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(dest_cancel_btn, LV_OBJ_FLAG_HIDDEN);
 
@@ -2574,13 +2749,20 @@ static void dest_refresh_list(void)
     taskENTER_CRITICAL(&gps_lock);
     bool hp = gps.have_pos; double gla = gps.lat, glo = gps.lon;
     taskEXIT_CRITICAL(&gps_lock);
-    if (hp && nvm_contains_latlon(gla, glo)) { rla = gla; rlo = glo; }
+    if (hp) { rla = gla; rlo = glo; }
     else px_to_latlon(cx, cy, zoom, &rla, &rlo);
 
-    if (!dest_ids && nvm_place_count() > 0) {
-        dest_ids = heap_caps_malloc(nvm_place_count() * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    if (dest_cat == DEST_CAT_SAVED) {
+        dest_total = saved_count();
+    } else {
+        double qla = (hp && nvm_contains_latlon(gla, glo)) ? gla : rla;
+        double qlo = (hp && nvm_contains_latlon(gla, glo)) ? glo : rlo;
+        if (!dest_ids && nvm_place_count() > 0) {
+            dest_ids = heap_caps_malloc(nvm_place_count() * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        }
+        dest_total = dest_ids ? nvm_query_places(qla, qlo, dest_cat, dest_ids, nvm_place_count()) : 0;
     }
-    dest_total = dest_ids ? nvm_query_places(rla, rlo, dest_cat, dest_ids, nvm_place_count()) : 0;
+
     int pages = (dest_total + DEST_ROWS - 1) / DEST_ROWS;
     if (pages < 1) pages = 1;
     if (dest_page >= pages) dest_page = pages - 1;
@@ -2590,14 +2772,25 @@ static void dest_refresh_list(void)
     for (int i = 0; i < DEST_ROWS; i++) {
         int idx = dest_page * DEST_ROWS + i;
         if (idx < dest_total) {
-            double pla, plo; uint8_t tp; const char *nm;
-            nvm_get_place(dest_ids[idx], &pla, &plo, &tp, &nm);
             char dbuf[20];
-            fmt_dist(dbuf, sizeof(dbuf), dist_m((float)rla, (float)rlo, (float)pla, (float)plo));
-            lv_label_set_text_fmt(dest_row_lbls[i], "%s (%s)", nm, dbuf);
+            if (dest_cat == DEST_CAT_SAVED) {
+                const saved_place_t *sp = &saved_places[idx];
+                fmt_dist(dbuf, sizeof(dbuf), dist_m((float)rla, (float)rlo, (float)sp->lat, (float)sp->lon));
+                lv_label_set_text_fmt(dest_row_lbls[i], "[%s] %s (%s)", SAVED_TAGS[sp->tag < 7 ? sp->tag : 5], sp->name, dbuf);
+                lv_obj_set_style_bg_color(dest_row_btns[i], lv_color_hex(sp->pinned ? 0x2E1065 : 0x1E293B), 0);
+            } else {
+                double pla, plo; uint8_t tp; const char *nm;
+                nvm_get_place(dest_ids[idx], &pla, &plo, &tp, &nm);
+                fmt_dist(dbuf, sizeof(dbuf), dist_m((float)rla, (float)rlo, (float)pla, (float)plo));
+                lv_label_set_text_fmt(dest_row_lbls[i], "%s (%s)", nm, dbuf);
+                lv_obj_set_style_bg_color(dest_row_btns[i], lv_color_hex(0x1E293B), 0);
+            }
             lv_obj_remove_flag(dest_row_btns[i], LV_OBJ_FLAG_HIDDEN);
         } else if (dest_total == 0 && i == 0) {
-            lv_label_set_text(dest_row_lbls[0], "Không có địa điểm mục này - bấm Chấm bản đồ");
+            lv_label_set_text(dest_row_lbls[0], dest_cat == DEST_CAT_SAVED
+                              ? "Chưa lưu điểm nào - bấm Lưu đây hoặc Chấm"
+                              : "Không có địa điểm mục này - bấm Chấm");
+            lv_obj_set_style_bg_color(dest_row_btns[0], lv_color_hex(0x1E293B), 0);
             lv_obj_remove_flag(dest_row_btns[0], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(dest_row_btns[i], LV_OBJ_FLAG_HIDDEN);
@@ -2734,15 +2927,19 @@ static void update_menu_content(const gps_data_t *g, const gps_diag_t *d)
         if (speed_limit_kmh) lv_label_set_text_fmt(cfg_spd_lbl, "Báo >%d", speed_limit_kmh);
         else lv_label_set_text(cfg_spd_lbl, "Báo tốc: Tắt");
         lv_label_set_text(cfg_led_lbl, hw_led_enabled() ? "LED: BẬT" : "LED: TẮT");
+        if (cfg_region_lbl) {
+            double mla, mlo;
+            px_to_latlon(cx, cy, zoom, &mla, &mlo);
+            lv_label_set_text(cfg_region_lbl, nvm_contains_latlon(mla, mlo) ? "Xem BMT" : "Xem LĐ");
+        }
 
         int mv = hw_battery_mv(), pct = hw_battery_percent();
         lv_label_set_text_fmt(cfg_sys_lbl,
-                              "Novara Pro v3.0 | Pin %d%% (%d.%02dV)\n"
-                              "Bản đồ: %s (%d POI) | SD: %s (%d gói)\n"
+                              "Novara Pro v3.1 | Pin %d%% (%d.%02dV) | Lưu %d/%d\n"
+                              "Flash: BMT(%d tile) + LĐ(%d POI) | SD: %s\n"
                               "RAM: %u KB | PSRAM: %u KB | Loa: %s",
-                              pct, mv / 1000, (mv % 1000) / 10,
-                              nvm_is_ready() ? "Lâm Đồng 20km" : "Streets", nvm_place_count(),
-                              sd_ok ? "OK" : "Không", navmap_n,
+                              pct, mv / 1000, (mv % 1000) / 10, saved_count(), MAX_SAVED_PLACES,
+                              flash_pak_total_tiles(), nvm_place_count(), sd_ok ? "OK" : "Không",
                               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                               hw_audio_is_ready() ? "ES8311" : "--");
@@ -3061,10 +3258,40 @@ static void on_tab_click(lv_event_t *e)     { menu_select_tab((int)(intptr_t)lv_
 static void on_switch_hud(lv_event_t *e)    { menu_close(); dest_close(); set_view_mode(VIEW_HUD); }
 static void on_switch_map(lv_event_t *e)    { menu_close(); dest_close(); set_view_mode(VIEW_MAP); }
 
-static void on_dest_cat(lv_event_t *e)      { dest_cat = (dest_cat + 1) % 8; dest_page = 0; dest_refresh_list(); }
-static void on_dest_prev(lv_event_t *e)     { if (dest_page > 0) { dest_page--; dest_refresh_list(); } }
-static void on_dest_next(lv_event_t *e)     { if ((dest_page + 1) * DEST_ROWS < dest_total) { dest_page++; dest_refresh_list(); } }
-static void on_dest_pick_map(lv_event_t *e) { pick_mode_set(true); }
+static void on_dest_cat(lv_event_t *e)          { dest_cat = (dest_cat + 1) % 9; dest_page = 0; dest_refresh_list(); }
+static void on_dest_toggle_saved(lv_event_t *e) { dest_cat = (dest_cat == DEST_CAT_SAVED) ? 7 : DEST_CAT_SAVED; dest_page = 0; dest_refresh_list(); }
+static void on_dest_prev(lv_event_t *e)         { if (dest_page > 0) { dest_page--; dest_refresh_list(); } }
+static void on_dest_next(lv_event_t *e)         { if ((dest_page + 1) * DEST_ROWS < dest_total) { dest_page++; dest_refresh_list(); } }
+static void on_dest_pick_map(lv_event_t *e)     { pick_mode_set(true); }
+
+static void save_location_action(double lat, double lon, const char *opt_name, uint8_t tag)
+{
+    char nm[48];
+    if (opt_name && opt_name[0]) { strncpy(nm, opt_name, sizeof(nm) - 1); nm[sizeof(nm) - 1] = 0; }
+    else saved_auto_name(lat, lon, nm, sizeof(nm));
+    saved_add(lat, lon, nm, tag, true);
+    hw_play_chime(CHIME_TURN_SOON);
+    char toast[72];
+    snprintf(toast, sizeof(toast), "Đã lưu: %s", nm);
+    show_toast(toast, 0x7C3AED, 2200);
+    reload_all();
+    dest_refresh_list();
+}
+
+static void on_dest_save_here(lv_event_t *e)
+{
+    taskENTER_CRITICAL(&gps_lock);
+    bool hp = gps.have_pos; double gla = gps.lat, glo = gps.lon;
+    taskEXIT_CRITICAL(&gps_lock);
+    double lat, lon;
+    if (hp) { lat = gla; lon = glo; }
+    else px_to_latlon(cx, cy, zoom, &lat, &lon);
+    save_location_action(lat, lon, NULL, 5);
+    dest_cat = DEST_CAT_SAVED;
+    dest_page = 0;
+    dest_refresh_list();
+}
+
 static void on_dest_cancel_route(lv_event_t *e)
 {
     if (sim) sim_set(false, "huy tuyen");
@@ -3074,18 +3301,46 @@ static void on_dest_cancel_route(lv_event_t *e)
     show_toast("Đã hủy tuyến dẫn đường", 0x475569, 1800);
 }
 
+static void dest_confirm_refresh_saved(void)
+{
+    if (picked_saved_idx < 0 || picked_saved_idx >= MAX_SAVED_PLACES || !saved_places[picked_saved_idx].valid) return;
+    const saved_place_t *sp = &saved_places[picked_saved_idx];
+    lv_label_set_text_fmt(dest_confirm_title, "[%s] %s", SAVED_TAGS[sp->tag < 7 ? sp->tag : 5], sp->name);
+    lv_label_set_text_fmt(dest_confirm_info, "%.5f, %.5f", sp->lat, sp->lon);
+}
+
 static void on_dest_row_click(lv_event_t *e)
 {
     int row = (int)(intptr_t)lv_event_get_user_data(e);
     int idx = dest_page * DEST_ROWS + row;
-    if (!dest_ids || idx < 0 || idx >= dest_total) return;
-    double pla, plo; uint8_t tp; const char *nm;
-    if (!nvm_get_place(dest_ids[idx], &pla, &plo, &tp, &nm)) return;
-    picked_lat = pla; picked_lon = plo;
-    strncpy(picked_name, nm, sizeof(picked_name) - 1); picked_name[sizeof(picked_name) - 1] = 0;
+    if (idx < 0 || idx >= dest_total) return;
 
-    lv_label_set_text(dest_confirm_title, picked_name);
-    lv_label_set_text_fmt(dest_confirm_info, "%s | %.5f, %.5f", nvm_category_name(tp), pla, plo);
+    if (dest_cat == DEST_CAT_SAVED) {
+        if (idx >= MAX_SAVED_PLACES || !saved_places[idx].valid) return;
+        const saved_place_t *sp = &saved_places[idx];
+        picked_saved_idx = idx;
+        picked_lat = sp->lat; picked_lon = sp->lon;
+        strncpy(picked_name, sp->name, sizeof(picked_name) - 1); picked_name[sizeof(picked_name) - 1] = 0;
+        dest_confirm_refresh_saved();
+        lv_label_set_text(dest_cfm_btn3_lbl, "Nhãn");
+        lv_obj_set_style_bg_color(dest_cfm_btn3, lv_color_hex(0x7C3AED), 0);
+        lv_label_set_text(dest_cfm_btn4_lbl, "Xóa");
+        lv_obj_set_style_bg_color(dest_cfm_btn4, lv_color_hex(0xDC2626), 0);
+    } else {
+        if (!dest_ids) return;
+        double pla, plo; uint8_t tp; const char *nm;
+        if (!nvm_get_place(dest_ids[idx], &pla, &plo, &tp, &nm)) return;
+        picked_saved_idx = -1;
+        picked_poi_tag = (tp == 1) ? 4 : (tp == 3 ? 3 : 5);
+        picked_lat = pla; picked_lon = plo;
+        strncpy(picked_name, nm, sizeof(picked_name) - 1); picked_name[sizeof(picked_name) - 1] = 0;
+        lv_label_set_text(dest_confirm_title, picked_name);
+        lv_label_set_text_fmt(dest_confirm_info, "%s | %.5f, %.5f", nvm_category_name(tp), pla, plo);
+        lv_label_set_text(dest_cfm_btn3_lbl, "Lưu");
+        lv_obj_set_style_bg_color(dest_cfm_btn3, lv_color_hex(0x7C3AED), 0);
+        lv_label_set_text(dest_cfm_btn4_lbl, "Lại");
+        lv_obj_set_style_bg_color(dest_cfm_btn4, lv_color_hex(0x475569), 0);
+    }
     lv_obj_remove_flag(dest_confirm_box, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(dest_confirm_box);
 }
@@ -3102,6 +3357,33 @@ static void on_confirm_sim(lv_event_t *e)
     start_offline_route(picked_lat, picked_lon, picked_name, true, false);
 }
 
+static void on_confirm_btn3(lv_event_t *e)
+{
+    if (picked_saved_idx >= 0) {
+        saved_cycle_tag(picked_saved_idx);
+        dest_confirm_refresh_saved();
+        dest_refresh_list();
+        hw_play_chime(CHIME_ARMED);
+    } else {
+        save_location_action(picked_lat, picked_lon, picked_name, picked_poi_tag);
+        lv_obj_add_flag(dest_confirm_box, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void on_confirm_btn4(lv_event_t *e)
+{
+    if (picked_saved_idx >= 0) {
+        saved_delete(picked_saved_idx);
+        picked_saved_idx = -1;
+        lv_obj_add_flag(dest_confirm_box, LV_OBJ_FLAG_HIDDEN);
+        dest_refresh_list();
+        reload_all();
+        show_toast("Đã xóa địa điểm", 0xDC2626, 1600);
+    } else {
+        lv_obj_add_flag(dest_confirm_box, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void on_confirm_back(lv_event_t *e) { lv_obj_add_flag(dest_confirm_box, LV_OBJ_FLAG_HIDDEN); }
 
 static void on_pick_go(lv_event_t *e)
@@ -3109,11 +3391,41 @@ static void on_pick_go(lv_event_t *e)
     bool run_sim = (intptr_t)lv_event_get_user_data(e) != 0;
     double tla, tlo;
     px_to_latlon(cx, cy, zoom, &tla, &tlo);
+    char nm[48];
+    saved_auto_name(tla, tlo, nm, sizeof(nm));
     pick_mode_set(false);
-    start_offline_route(tla, tlo, "Điểm chọn trên bản đồ", run_sim, false);
+    start_offline_route(tla, tlo, nm, run_sim, false);
+}
+
+static void on_pick_save(lv_event_t *e)
+{
+    double tla, tlo;
+    px_to_latlon(cx, cy, zoom, &tla, &tlo);
+    pick_mode_set(false);
+    save_location_action(tla, tlo, NULL, 5);
 }
 
 static void on_pick_cancel(lv_event_t *e) { pick_mode_set(false); }
+
+static void on_cfg_switch_region(lv_event_t *e)
+{
+    double mla, mlo;
+    px_to_latlon(cx, cy, zoom, &mla, &mlo);
+    follow = false;
+    lv_obj_remove_flag(btn_follow, LV_OBJ_FLAG_HIDDEN);
+    if (nvm_contains_latlon(mla, mlo)) {
+        latlon_to_px(BMT_CENTER_LAT, BMT_CENTER_LON, zoom, &cx, &cy);
+        show_toast("Đã chuyển xem Buôn Ma Thuột HD", 0x0284C7, 2000);
+    } else if (nvm_is_ready()) {
+        double la, lo;
+        nvm_get_center(&la, &lo, NULL);
+        latlon_to_px(la, lo, zoom, &cx, &cy);
+        show_toast("Đã chuyển xem Lâm Đồng 20 km", 0x16A34A, 2000);
+    }
+    menu_close();
+    set_view_mode(VIEW_MAP);
+    reload_all();
+}
 
 static void on_gps_rescan(lv_event_t *e)  { gps_request_rescan(); update_status(); }
 static void on_toggle_sim(lv_event_t *e)  { sim_set(!sim, "nut SIM"); update_status(); }
@@ -3134,8 +3446,12 @@ static void save_current_waypoint(int idx)
     if (g.have_pos) { lat = g.lat; lon = g.lon; } else px_to_latlon(cx, cy, zoom, &lat, &lon);
     waypoints[idx].valid = true; waypoints[idx].lat = lat; waypoints[idx].lon = lon;
     app_prefs_save_wp(idx);
+    // Đồng bộ vào danh sách 16 Địa điểm đã lưu để dễ quản lý & chỉ đường
+    char nm[48];
+    saved_auto_name(lat, lon, nm, sizeof(nm));
+    saved_add(lat, lon, nm, idx == 0 ? 0 : (idx == 1 ? 1 : 5), true);
     hw_play_chime(CHIME_TURN_SOON);
-    show_toast("Đã ghim vị trí!", 0x7C3AED, 1800);
+    show_toast("Đã lưu vị trí vào bộ nhớ!", 0x7C3AED, 1800);
     reload_all();
 }
 
@@ -3259,7 +3575,7 @@ static void splash_create(lv_display_t *disp)
     lv_obj_t *badge = lv_label_create(card);
     lv_obj_set_style_text_font(badge, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(badge, lv_color_hex(0x38BDF8), 0);
-    lv_label_set_text(badge, "NOVARA PRO v3.0  |  ES3C28P");
+    lv_label_set_text(badge, "NOVARA PRO v3.1  |  ES3C28P");
     lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 8);
 
     lv_obj_t *brand = lv_label_create(card);
@@ -3547,20 +3863,21 @@ static void ui_create(lv_display_t *disp)
     lv_obj_add_flag(pick_cross_v, LV_OBJ_FLAG_HIDDEN);
 
     pick_bar = lv_obj_create(scr);
-    lv_obj_set_size(pick_bar, 312, 38);
+    lv_obj_set_size(pick_bar, 314, 38);
     lv_obj_align(pick_bar, LV_ALIGN_BOTTOM_MID, 0, -2);
     lv_obj_set_style_bg_color(pick_bar, lv_color_hex(0x0B1120), 0);
     lv_obj_set_style_border_color(pick_bar, lv_color_hex(0xF59E0B), 0);
     lv_obj_set_style_border_width(pick_bar, 2, 0);
     lv_obj_set_style_radius(pick_bar, 8, 0);
     lv_obj_set_style_pad_all(pick_bar, 2, 0);
-    lv_obj_set_style_pad_column(pick_bar, 6, 0);
+    lv_obj_set_style_pad_column(pick_bar, 4, 0);
     lv_obj_set_flex_flow(pick_bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(pick_bar, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_remove_flag(pick_bar, LV_OBJ_FLAG_SCROLLABLE);
-    make_action_btn(pick_bar, "Chỉ đường", 104, 30, 0x16A34A, on_pick_go, (void *)0, NULL);
-    make_action_btn(pick_bar, "Chạy thử SIM", 104, 30, 0xD97706, on_pick_go, (void *)1, NULL);
-    make_action_btn(pick_bar, "Hủy", 76, 30, 0xDC2626, on_pick_cancel, NULL, NULL);
+    make_action_btn(pick_bar, "Chỉ đường", 84, 30, 0x16A34A, on_pick_go, (void *)0, NULL);
+    make_action_btn(pick_bar, "SIM",       56, 30, 0xD97706, on_pick_go, (void *)1, NULL);
+    make_action_btn(pick_bar, "Lưu điểm",  84, 30, 0x7C3AED, on_pick_save, NULL, NULL);
+    make_action_btn(pick_bar, "Hủy",       56, 30, 0xDC2626, on_pick_cancel, NULL, NULL);
     lv_obj_add_flag(pick_bar, LV_OBJ_FLAG_HIDDEN);
 
     // =========================================================================
@@ -3643,7 +3960,7 @@ static void ui_create(lv_display_t *disp)
     make_action_btn(hrow, "Bản đồ", 59, 32, 0x0284C7, on_switch_map, NULL, NULL);
     make_action_btn(hrow, "Đích",   59, 32, 0x16A34A, on_open_dest_btn, NULL, NULL);
     hud_btn_light = make_action_btn(hrow, "Đèn", 59, 32, 0x1E293B, on_toggle_light, NULL, &hud_light_btn_lbl);
-    make_action_btn(hrow, "Ghim xe", 59, 32, 0x7C3AED, on_wp_quick_pin, NULL, NULL);
+    make_action_btn(hrow, "Lưu chỗ", 59, 32, 0x7C3AED, on_wp_quick_pin, NULL, NULL);
     make_action_btn(hrow, "Menu",   59, 32, 0x475569, on_open_menu_btn, NULL, NULL);
     lv_obj_add_flag(hud_layer, LV_OBJ_FLAG_HIDDEN);
 
@@ -3666,9 +3983,10 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_style_bg_opa(dtop, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(dtop, 0, 0);
     lv_obj_set_style_pad_all(dtop, 0, 0); lv_obj_set_style_pad_column(dtop, 4, 0);
     lv_obj_set_flex_flow(dtop, LV_FLEX_FLOW_ROW); lv_obj_remove_flag(dtop, LV_OBJ_FLAG_SCROLLABLE);
-    make_action_btn(dtop, "Loại: Tất cả", 146, 28, 0x0284C7, on_dest_cat, NULL, &dest_cat_lbl);
-    make_action_btn(dtop, "Chấm bản đồ", 104, 28, 0xD97706, on_dest_pick_map, NULL, NULL);
-    make_action_btn(dtop, "X", 36, 28, 0xDC2626, on_close_dest_btn, NULL, NULL);
+    make_action_btn(dtop, "Tất cả",   112, 28, 0x0284C7, on_dest_cat, NULL, &dest_cat_lbl);
+    make_action_btn(dtop, "Lưu(0)",    66, 28, 0x7C3AED, on_dest_toggle_saved, NULL, &dest_saved_btn_lbl);
+    make_action_btn(dtop, "Chấm",      64, 28, 0xD97706, on_dest_pick_map, NULL, NULL);
+    make_action_btn(dtop, "X",         36, 28, 0xDC2626, on_close_dest_btn, NULL, NULL);
 
     for (int i = 0; i < DEST_ROWS; i++) {
         lv_obj_t *rb = lv_button_create(dest_panel);
@@ -3697,51 +4015,56 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_flex_align(dbot, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_remove_flag(dbot, LV_OBJ_FLAG_SCROLLABLE);
 
-    make_action_btn(dbot, "Trước", 66, 28, 0x334155, on_dest_prev, NULL, NULL);
+    make_action_btn(dbot, "Trước", 52, 28, 0x334155, on_dest_prev, NULL, NULL);
     dest_page_lbl = lv_label_create(dbot);
     lv_obj_set_style_text_font(dest_page_lbl, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(dest_page_lbl, lv_color_hex(0x94A3B8), 0);
     lv_label_set_text(dest_page_lbl, "1/1");
-    make_action_btn(dbot, "Sau", 66, 28, 0x334155, on_dest_next, NULL, NULL);
-    dest_cancel_btn = make_action_btn(dbot, "Hủy tuyến", 86, 28, 0xDC2626, on_dest_cancel_route, NULL, NULL);
+    make_action_btn(dbot, "Sau",     46, 28, 0x334155, on_dest_next, NULL, NULL);
+    make_action_btn(dbot, "Lưu đây", 72, 28, 0x7C3AED, on_dest_save_here, NULL, NULL);
+    dest_cancel_btn = make_action_btn(dbot, "Hủy", 50, 28, 0xDC2626, on_dest_cancel_route, NULL, NULL);
     lv_obj_add_flag(dest_cancel_btn, LV_OBJ_FLAG_HIDDEN);
 
-    // Hộp xác nhận khi chạm 1 địa điểm POI (Chỉ đường / Chạy thử SIM / Quay lại)
+    // Hộp xác nhận khi chạm 1 địa điểm (POI: Chỉ đường / SIM / Lưu / Lại | Đã lưu: Chỉ đường / SIM / Nhãn / Xóa)
     dest_confirm_box = lv_obj_create(dest_panel);
-    lv_obj_set_size(dest_confirm_box, 284, 134);
+    lv_obj_set_size(dest_confirm_box, 292, 140);
     lv_obj_center(dest_confirm_box);
     lv_obj_set_style_bg_color(dest_confirm_box, lv_color_hex(0x111C2D), 0);
     lv_obj_set_style_border_color(dest_confirm_box, lv_color_hex(0x38BDF8), 0);
     lv_obj_set_style_border_width(dest_confirm_box, 2, 0);
     lv_obj_set_style_radius(dest_confirm_box, 10, 0);
-    lv_obj_set_style_pad_all(dest_confirm_box, 8, 0);
+    lv_obj_set_style_pad_all(dest_confirm_box, 6, 0);
     lv_obj_remove_flag(dest_confirm_box, LV_OBJ_FLAG_SCROLLABLE);
 
+    lv_obj_t *cclose = make_action_btn(dest_confirm_box, "X", 26, 24, 0x475569, on_confirm_back, NULL, NULL);
+    lv_obj_align(cclose, LV_ALIGN_TOP_RIGHT, 0, 0);
+
     dest_confirm_title = lv_label_create(dest_confirm_box);
-    lv_obj_set_width(dest_confirm_title, 264);
+    lv_obj_set_width(dest_confirm_title, 240);
     lv_label_set_long_mode(dest_confirm_title, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_align(dest_confirm_title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_align(dest_confirm_title, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_text_font(dest_confirm_title, &font_vn_14, 0);
     lv_obj_set_style_text_color(dest_confirm_title, lv_color_white(), 0);
-    lv_obj_align(dest_confirm_title, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_align(dest_confirm_title, LV_ALIGN_TOP_LEFT, 4, 4);
 
     dest_confirm_info = lv_label_create(dest_confirm_box);
-    lv_obj_set_width(dest_confirm_info, 264);
+    lv_obj_set_width(dest_confirm_info, 270);
     lv_obj_set_style_text_align(dest_confirm_info, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(dest_confirm_info, &font_vn_12, 0);
     lv_obj_set_style_text_color(dest_confirm_info, lv_color_hex(0x94A3B8), 0);
-    lv_obj_align(dest_confirm_info, LV_ALIGN_TOP_MID, 0, 32);
+    lv_obj_align(dest_confirm_info, LV_ALIGN_TOP_MID, 0, 38);
 
     lv_obj_t *crow = lv_obj_create(dest_confirm_box);
-    lv_obj_set_size(crow, 266, 38); lv_obj_align(crow, LV_ALIGN_BOTTOM_MID, 0, -2);
+    lv_obj_set_size(crow, 276, 38); lv_obj_align(crow, LV_ALIGN_BOTTOM_MID, 0, -2);
     lv_obj_set_style_bg_opa(crow, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(crow, 0, 0);
-    lv_obj_set_style_pad_all(crow, 0, 0); lv_obj_set_style_pad_column(crow, 5, 0);
+    lv_obj_set_style_pad_all(crow, 0, 0); lv_obj_set_style_pad_column(crow, 4, 0);
     lv_obj_set_flex_flow(crow, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(crow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_remove_flag(crow, LV_OBJ_FLAG_SCROLLABLE);
-    make_action_btn(crow, "Chỉ đường", 88, 34, 0x16A34A, on_confirm_route, NULL, NULL);
-    make_action_btn(crow, "Thử SIM",   86, 34, 0xD97706, on_confirm_sim, NULL, NULL);
-    make_action_btn(crow, "Quay lại",  76, 34, 0x475569, on_confirm_back, NULL, NULL);
+    make_action_btn(crow, "Chỉ đường", 76, 34, 0x16A34A, on_confirm_route, NULL, NULL);
+    make_action_btn(crow, "SIM",       52, 34, 0xD97706, on_confirm_sim, NULL, NULL);
+    dest_cfm_btn3 = make_action_btn(crow, "Lưu", 66, 34, 0x7C3AED, on_confirm_btn3, NULL, &dest_cfm_btn3_lbl);
+    dest_cfm_btn4 = make_action_btn(crow, "Lại", 56, 34, 0x475569, on_confirm_btn4, NULL, &dest_cfm_btn4_lbl);
     lv_obj_add_flag(dest_confirm_box, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(dest_panel, LV_OBJ_FLAG_HIDDEN);
 
@@ -3836,12 +4159,13 @@ static void ui_create(lv_display_t *disp)
         lv_obj_t *bg = make_action_btn(tab_pages[2], "Dẫn",  62, 30, 0x0284C7, on_wp_go,   (void *)(intptr_t)i, &wp_go_btn_lbl[i]); lv_obj_set_pos(bg, 228, y);
     }
 
-    // Tab 3: Cài đặt & Hệ thống
+    // Tab 3: Cài đặt & Hệ thống (6 nút gọn + chuyển nhanh BMT HD <-> Lâm Đồng 20km)
     lv_obj_t *cb1 = make_action_btn(tab_pages[3], "Nền: Ngày",   92, 34, 0x1E293B, on_cfg_theme, NULL, &cfg_theme_lbl); lv_obj_set_pos(cb1, 2, 0);
     lv_obj_t *cb2 = make_action_btn(tab_pages[3], "Tự đêm: TẮT", 96, 34, 0x1E293B, on_cfg_autonight, NULL, &cfg_autonight_lbl); lv_obj_set_pos(cb2, 98, 0);
     lv_obj_t *cb3 = make_action_btn(tab_pages[3], "Loa rẽ: BẬT", 92, 34, 0x1E293B, on_cfg_sound, NULL, &cfg_sound_lbl); lv_obj_set_pos(cb3, 198, 0);
-    lv_obj_t *cb4 = make_action_btn(tab_pages[3], "Báo >60",    142, 34, 0x1E293B, on_cfg_speed_limit, NULL, &cfg_spd_lbl); lv_obj_set_pos(cb4, 2, 42);
-    lv_obj_t *cb5 = make_action_btn(tab_pages[3], "LED: BẬT",   142, 34, 0x1E293B, on_cfg_led, NULL, &cfg_led_lbl); lv_obj_set_pos(cb5, 148, 42);
+    lv_obj_t *cb4 = make_action_btn(tab_pages[3], "Báo >60",     92, 34, 0x1E293B, on_cfg_speed_limit, NULL, &cfg_spd_lbl); lv_obj_set_pos(cb4, 2, 42);
+    lv_obj_t *cb5 = make_action_btn(tab_pages[3], "LED: BẬT",    96, 34, 0x1E293B, on_cfg_led, NULL, &cfg_led_lbl); lv_obj_set_pos(cb5, 98, 42);
+    lv_obj_t *cb6 = make_action_btn(tab_pages[3], "Xem LĐ",      92, 34, 0x0284C7, on_cfg_switch_region, NULL, &cfg_region_lbl); lv_obj_set_pos(cb6, 198, 42);
 
     lv_obj_t *sbox = lv_obj_create(tab_pages[3]);
     lv_obj_set_size(sbox, 288, 92); lv_obj_align(sbox, LV_ALIGN_BOTTOM_MID, 0, -2);
@@ -3871,9 +4195,9 @@ static void ui_create(lv_display_t *disp)
     lv_display_add_event_cb(disp, on_refr_ready, LV_EVENT_REFR_READY, NULL);
     lv_timer_create(on_follow_timer, 33, NULL);
 
-    // Đặt vị trí khởi động về tâm bản đồ Vector Lâm Đồng (11.6862, 108.3365) để lên bản đồ đầy đủ ngay!
-    double init_lat = FALLBACK_LAT, init_lon = FALLBACK_LON;
-    if (nvm_is_ready()) nvm_get_center(&init_lat, &init_lon, NULL);
+    // Khởi động ngay trên bản đồ HD nhúng sẵn trong Flash (Buôn Ma Thuột / Nguyễn Tất Thành), hoặc Lâm Đồng 20km!
+    double init_lat = BMT_CENTER_LAT, init_lon = BMT_CENTER_LON;
+    if (!flash_pak_is_ready() && nvm_is_ready()) nvm_get_center(&init_lat, &init_lon, NULL);
     latlon_to_px(init_lat, init_lon, zoom, &cx, &cy);
     reload_all();
 }
@@ -3953,8 +4277,9 @@ void app_main(void)
     hw_audio_radar_init();
     hw_play_chime(CHIME_BOOT_OK);
 
-    // 4. Nạp bản đồ Vector Offline & Đồ thị A* từ Flash (Zero-Copy MMAP + Spatial Grid 32x32)
-    splash_step(disp, 60, "Nạp bản đồ Vector Lâm Đồng 20km & A*...");
+    // 4. Nạp cả 2 gói bản đồ nhúng trực tiếp trong Flash ESP32-S3 (Buôn Ma Thuột HD + Lâm Đồng 20km A*)
+    splash_step(disp, 56, "Nạp bản đồ HD & Vector từ bộ nhớ ESP32...");
+    bool fpk_ok = flash_pak_init();
     bool nvm_ok = nvm_init();
 
     // 5. Thẻ nhớ MicroSD + Cache 20 tile PSRAM + Tên đường & 514 nhãn POI
@@ -3969,7 +4294,7 @@ void app_main(void)
     log_init();
     gps_init();
 
-    splash_step(disp, 100, nvm_ok ? "Bản đồ Vector & Chỉ đường A* sẵn sàng!" : "Sẵn sàng mở bản đồ!");
+    splash_step(disp, 100, (fpk_ok || nvm_ok) ? "Bản đồ Flash nội & Chỉ đường sẵn sàng!" : "Sẵn sàng mở bản đồ!");
     vTaskDelay(pdMS_TO_TICKS(450));
 
     // 7. Mở giao diện chính trước khi bật BLE
@@ -3982,8 +4307,8 @@ void app_main(void)
     lvgl_port_unlock();
 
     ble_nav_init();
-    ESP_LOGI(TAG, "Novara Pro v3.0 OK - NVM=%d (%d segs, %d POI), RAM=%u KB, PSRAM=%u KB",
-             nvm_ok, nvm_segment_count(), nvm_place_count(),
+    ESP_LOGI(TAG, "Novara Pro v3.1 OK - FPK=%d (%d tiles), NVM=%d (%d POI), Saved=%d, RAM=%u KB, PSRAM=%u KB",
+             fpk_ok, flash_pak_total_tiles(), nvm_ok, nvm_place_count(), saved_count(),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 }

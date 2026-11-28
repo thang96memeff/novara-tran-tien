@@ -1,36 +1,40 @@
-# Novara Trần Tiên PRO v3.0 (ES3C28P — ESP32-S3 N16R8)
+# Novara Trần Tiên PRO v3.1 — ES3C28P (ESP32-S3 N16R8)
 
-Firmware dẫn đường bản đồ xoay mượt, tìm đường offline **A\* Turn-by-Turn trực tiếp không cần điện thoại**, buồng lái HUD xe máy, loa chỉ đường `ES8311` và chống trộm Radar `LD2401C/2410C` cho bo mạch **ES3C28P 2.8" IPS (ESP32-S3 N16R8)**.
+Hệ thống dẫn đường xe máy màn hình IPS 2.8" (`ILI9341V` + cảm ứng `FT6336G` + loa `ES8311` + Radar chống trộm `IO3` + Đèn `IO2` + LED RGB `IO42`) được xây dựng trên **ESP-IDF 5.5 + LVGL 9**, vượt trội toàn diện so với `esp32_nav` gốc và hoạt động **độc lập không cần thẻ SD hay điện thoại**.
 
-## Điểm vượt trội hoàn toàn so với `esp32_nav` (NavESP)
-
-| Tính năng | NavESP gốc | **Novara Trần Tiên PRO v3.0** |
-|---|---|---|
-| **Hiển thị bản đồ không cần thẻ SD** | Màn trống (đen/xám) nếu chưa chép `/nav_map_*` | **Engine bản đồ 4 tầng tự động trên Core 1 (xoay mượt 30 FPS):**<br>1. Gói tile ảnh `/nav_map_<tỉnh>` trên thẻ SD (nếu có)<br>2. **Bản đồ Vector Offline Lâm Đồng 20 km nhúng sẵn trong Flash** (`192.465` đoạn sông hồ/công viên/quốc lộ/đường phố + `514` POI, đọc zero-copy `esp_partition_mmap` tốn `0 KB` PSRAM)<br>3. **Mạng lưới `1.085` đường phố nhúng sẵn `streets.bin`** (Buôn Ma Thuột / Đắk Lắk)<br>4. Lưới tọa độ kỹ thuật số + **Vệt hành trình GPS (160 điểm)** |
-| **Tìm đường & Chỉ dẫn rẽ (Turn-by-Turn)** | Bắt buộc dùng app iPhone qua BLE | **Tìm đường xe máy A\* Offline trực tiếp trên màn hình cảm ứng (106.028 nút giao thông):**<br>- Bấm nút **`ĐÍCH`** chọn trong **514 địa điểm POI** (lọc 7 nhóm: Khu dân cư / Xăng dầu / Y tế / Ăn uống / Du lịch / Trường học / Khác, tự xếp từ gần → xa)<br>- Hoặc bật **`Chấm bản đồ`** kéo tâm ngắm `+` tới bất kỳ chỗ nào rồi bấm **`Chỉ đường`**<br>- **Tự động tính lại tuyến (Auto-Reroute)** khi đi lệch > 40 m!<br>- Nút **`Thử SIM`** chạy giả lập 10 Hz dọc CHÍNH tuyến vừa tìm<br>- **Vẫn tương thích 100% BLE `NavESP`** để nhận tuyến ở mọi tỉnh khác! |
-| **Loa chỉ đường & Báo tốc độ (`ES8311`)** | Không có loa | Phát **Ting-Tong** trước chỗ rẽ (<120m), **Bíp đôi** rẽ ngay (<25m), báo **Lệch tuyến**, chúc mừng **Đến nơi**, và **Cảnh báo vượt tốc độ** (`Tắt / 40 / 50 / 60 / 70 / 80 km/h`). Tự ngắt amp `IO1` chống ù |
-| **Buồng lái HUD & Trip Computer** | Không có | Chạm ô tốc độ (hoặc bấm nút `BOOT IO0`) mở **HUD tốc độ lớn 0–120 km/h đổi màu**, la bàn 8 hướng, giờ VN, độ cao, Trip / Max / TB / tổng ODO lưu NVS |
-| **Chống trộm Radar (`IO3`) + 5 kiểu còi** | Không có | Cảm biến Radar `LD2401C/2410C` + khóa 1 chạm + **5 kiểu còi**, **3 mức âm lượng**, **4 thời lượng** (`5s / 15s / 30s / 60s`) lưu NVS |
-| **Tự dò & Kiểm tra GPS 4 chân** | 1 cổng cố định | Tự dò `RX-only` an toàn 4 chân (`IO44/IO14/IO43/IO21`) × 5 baud (UBX + NMEA + BeiDou `$BD`), Tab kiểm tra GPS có **thanh cường độ sóng SNR (dB)** |
-| **Ghim điểm & Ngoại vi ES3C28P** | Không có | Ghim 3 điểm (`Nhà`, `Bãi xe`, `Điểm 3`) lưu NVS (tự tính đường A\* nếu trong vùng), **Đèn `IO2`** (chạm hoặc giữ nút `BOOT` 1.5s), **LED RGB `IO42`**, **Tự động Đêm 18h–5h30** |
+## Điểm nổi bật của bản v3.1.0
+1. **Nhúng sẵn 2 bộ bản đồ trực tiếp vào bộ nhớ Flash 16 MB của ESP32-S3 (không cần thẻ nhớ SD, không bao giờ màn đen/trắng):**
+   - **Tầng 1 (Thẻ SD):** Tự động ưu tiên gói ảnh tỉnh `/nav_map_<tỉnh>` nếu bạn có cắm thẻ SD.
+   - **Tầng 2 (`flashpak` tại `0x710000`, `6.26 MiB` trong Flash nội):** **651 tile bản đồ ảnh HD NavESP** (`z14–z17`) phủ trung tâm **Buôn Ma Thuột / Đắk Lắk** (bao gồm trọn trục **Nguyễn Tất Thành** & Ngã 6, tự động chuyển màu Đêm mượt mà).
+   - **Tầng 3 (`mapdata` tại `0x210000`, `4.34 MiB` trong Flash nội):** Bản đồ Vector **Lâm Đồng 20 km** (`192.465` đoạn đường/sông/công viên + `514` địa điểm POI + đồ thị tìm đường `106.028` nút, `Zero-Copy MMAP` + `Spatial Grid 32×32`).
+   - **Tầng 4 (`streets.bin` nhúng sẵn):** `1.085` đường phố Đắk Lắk mở rộng + tên đường tiếng Việt đứng thẳng.
+   - **Tầng 5 (Dự phòng):** Lưới tọa độ kỹ thuật số + vệt hành trình GPS 160 điểm.
+2. **Tính năng Lưu Địa Điểm & Lịch Sử bền vững (16 mục lưu NVS Flash, mất điện không mất dữ liệu):**
+   - Lưu ngay vị trí GPS hiện tại bằng nút **`Lưu đây`** (trong **`ĐÍCH`**) hoặc **`Lưu chỗ`** (trên **HUD**), tự động đặt tên theo đường/địa danh gần nhất.
+   - Chấm bất kỳ vị trí nào trên bản đồ (**`ĐÍCH -> Chấm -> Lưu điểm`**) hoặc bấm **`Lưu`** trực tiếp từ 514 POI.
+   - Tự động lưu lịch sử mọi chuyến đi (không ghi đè điểm người dùng chủ động lưu), tự sao lưu thêm `/sdcard/navora/saved_places.csv` khi có thẻ SD.
+   - Đổi nhãn dễ nhớ (**`Nhà`**, **`Bãi xe`**, **`Cơ quan`**, **`Quán`**, **`Xăng`**, **`Lưu`**), xóa nhanh, và hiển thị trực tiếp chấm ghim vàng trên bản đồ.
+3. **Chỉ đường Turn-by-Turn độc lập (A* + Auto-Reroute + SIM + Loa ES8311):**
+   - Tìm đường xe máy A* trực tiếp trên bo trong vùng Lâm Đồng 20 km, tự tính lại tuyến khi lệch >40 m; dẫn hướng thẳng thông minh khi chấm đích ngoài vùng 20 km.
+   - Chuyển nhanh giữa bản đồ **Buôn Ma Thuột HD** và **Lâm Đồng 20 km** trong `MENU -> Cài đặt -> Xem BMT / Xem LĐ`.
+   - Tương thích 100% ứng dụng BLE **`NavESP`** & file tuyến `/sdcard/navora/active.csv`.
+4. **Phần cứng ES3C28P tối ưu:** Khởi tạo `ILI9341V` chống màn trắng 100%, tự dò GPS 4 chân (`IO44/43/14/21`) có thanh sóng dB, Buồng lái HUD tốc độ + La bàn + Trip/MAX/AVG/ODO, Radar chống trộm `IO3` (5 kiểu còi), Đèn `IO2`, nút `BOOT IO0`, LED RGB `IO42`.
 
 ## Bảng phân vùng Flash 16 MB (`partitions.csv`)
-
-| Phân vùng | Offset | Kích thước | Nội dung |
+| Phân vùng | Địa chỉ | Dung lượng | Nội dung |
 |---|---|---|---|
-| `bootloader` | `0x0` | 32 KB | Bootloader ESP-IDF 5.5 (`DIO / 80 MHz / 16 MB`) |
-| `partition-table` | `0x8000` | 4 KB | Bảng phân vùng |
-| `nvs` / `phy_init` | `0x9000` | 28 KB | Cài đặt, ODO, 3 điểm ghim, cấu hình còi |
-| `factory` | `0x10000` | 2 MB | Firmware **Novara Trần Tiên PRO v3.0** |
-| `mapdata` | `0x210000` | 5 MB | Bản đồ Vector & Đồ thị A\* **Lâm Đồng 20 km (`lam-dong-20km.nvm`)** |
+| `nvs` | `0x9000` | `24 KB` | Cài đặt, ODO, **16 Địa điểm đã lưu & Lịch sử** |
+| `phy_init` | `0xf000` | `4 KB` | Hiệu chuẩn RF BLE |
+| `factory` | `0x10000` | `2 MB` | Firmware Novara Pro v3.1 + `streets.bin` + `route.bin` |
+| `mapdata` | `0x210000` | `5 MB` | Bản đồ Vector + đồ thị A* **Lâm Đồng 20 km** (`NVM1`) |
+| `flashpak` | `0x710000` | `7 MB` | Bản đồ ảnh HD **Buôn Ma Thuột** (`FPK1` — 9 gói / 651 tile) |
 
-## Nạp file firmware hợp nhất (`merged`)
-
-File hợp nhất **`releases/novara-tran-tien-es3c28p-merged.bin`** đã gộp đủ cả 4 phần (`bootloader` + `partitions` + `firmware` + **`bản đồ vector Lâm Đồng 20 km`**), chỉ cần nạp 1 lần tại địa chỉ **`0x0`**:
+## Nạp firmware 1 file duy nhất (Offset `0x0`)
+Tải file **`novara-tran-tien-es3c28p-merged.bin`** từ [Releases](https://github.com/thang96memeff/novara-tran-tien/releases/latest) (đã gộp sẵn cả bootloader, bảng phân vùng, firmware và **cả 2 bản đồ trong Flash nội**):
 
 ```bash
-esptool.py --chip esp32s3 -p <COM_PORT> -b 921600 write_flash 0x0 releases/novara-tran-tien-es3c28p-merged.bin
+esptool --chip esp32s3 --baud 921600 write-flash 0x0 novara-tran-tien-es3c28p-merged.bin
 ```
 
-*(Hoặc nạp qua trình duyệt bằng ESP Web Tool tại offset **`0x0`**, Flash Mode **`DIO`**, **`16 MB`**).*
-*(Ngoài Lâm Đồng & Buôn Ma Thuột đã tích hợp sẵn, muốn hiển thị ảnh bản đồ tỉnh khác chỉ cần tải `/nav_map_<tỉnh>` từ https://esp32nav.thomas-vu.net/ban-do.html chép vào gốc thẻ nhớ microSD FAT32).*
+- **Chế độ Flash:** `DIO`, **80 MHz**, **16 MB** (ESP32-S3 N16R8).
+- Kiểm tra mã toàn vẹn trong `releases/SHA256SUMS.txt`.
