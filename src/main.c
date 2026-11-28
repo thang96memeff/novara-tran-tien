@@ -1,23 +1,20 @@
 /*
- * Test dẫn đường: bản đồ tile (LVGL .bin trên thẻ SD) chạy theo vị trí GPS và xoay theo hướng đi
- * (heading-up), có nút chuyển sang hướng bắc ở trên (north-up). Bản north-up cũ ở backup_northup/.
- * 3x3 tile quanh xe được ghép vào 1 ảnh 768x768 trong PSRAM rồi xoay 1 lần (không lộ đường ghép giữa các tile);
- * chỉ xoay lại khi hướng đổi >= ROT_STEP. Bản xoay 9 tile riêng ở backup_rot9/.
- * Tile tối giản không chữ (tools/map_render); tên đường vẽ riêng sau khi xoay nên luôn đứng thẳng,
- * thanh dưới hiện tên đường đang đi. Dữ liệu tên đường (streets.bin) nhúng trong firmware, font tiếng Việt font_vn_16/14.
- * Khởi động: không có tuyến, không SIM (bản đồ + vị trí GPS thật). Nút SIM (đỏ khi bật) chạy giả lập 10 Hz
- * thay cho GPS thật: dọc tuyến nhận qua BLE nếu có, không thì nạp tuyến mẫu nhúng sẵn (route.bin) để demo.
- * Tắt SIM: tuyến mẫu bị gỡ, tuyến nhận qua BLE vẫn giữ để dẫn đường bằng GPS thật.
- * Chỉ đường: tuyến (route.bin, tools/map_render/route_bin.py) vẽ màu xanh vào ảnh ghép nên xoay theo bản đồ;
- * ô chỉ dẫn phía trên: mũi tên rẽ, khoảng cách tới chỗ rẽ, tên đường sẽ rẽ vào, quãng còn lại + thời gian; báo lệch tuyến, đã đến nơi.
- * BLE "NavESP" (ble_nav.c, docs/ble_protocol.md): điện thoại gửi tuyến mới và lệnh, thiết bị báo trạng thái.
- * Ghi log chuyến đi ra thẻ SD: /logs/NAVxxxxx.CSV, mỗi lần khởi động 1 file (dòng P 2 lần/giây, dòng E cho sự kiện).
- * Tự nhận module GPS lúc khởi động: UBX ở 115200 là NEO-M8U, NMEA là NEO-6M (hoặc bản clone: chỉ dùng GGA/RMC/GSV).
- * GPS NEO-M8U: HNR-PVT 10 Hz cho vị trí/tốc độ, NAV-PVT 2 Hz cho số vệ tinh (cấu hình chỉ RAM lúc khởi động).
- * Kéo tay để xem chỗ khác (tạm dừng chạy theo), nút định vị để quay lại, nút +/- để zoom.
- * Zoom tự đổi theo tốc độ khi đang chạy theo GPS (xem AUTOZOOM_*); bấm +/- thì tạm dừng tự đổi một lúc.
- * Tile được nạp ở task riêng (loader) vào cache LRU trong PSRAM, task LVGL không bao giờ đọc thẻ SD.
- * Màn hình ST7789 ngang 320x240, cảm ứng XPT2046, SD trên SPI3, GPS trên UART1.
+ * NOVARA TRẦN TIÊN PRO v2.0 — Hệ thống dẫn đường & bảo vệ xe máy toàn diện cho ES3C28P (ESP32-S3 N16R8)
+ *
+ * Xây dựng trên lõi bản đồ xoay 3x3 tile LZ4 của esp32_nav (ESP-IDF 5.5 + LVGL 9) và nâng cấp vượt trội:
+ *   1. Driver màn hình ILI9341V ES3C28P chuẩn tuyệt đối (xóa GRAM trước khi bật đèn nền, không bao giờ màn trắng).
+ *   2. Splash Screen khởi động thương hiệu Trần Tiên với thanh tiến trình từng khối phần cứng.
+ *   3. Nền bản đồ lưới tọa độ kỹ thuật số (Tactical Grid) khi chưa cắm thẻ SD / ngoài vùng bản đồ.
+ *   4. 3 Chế độ hiển thị chuyển tức thì (chạm màn hình hoặc bấm nút vật lý BOOT IO0):
+ *        - Bản đồ Dẫn đường Pro (xoay Heading-up/North-up, tên đường VN đứng thẳng, Auto-zoom, tuyến BLE/SIM)
+ *        - Buồng lái HUD Xe Máy (vòng cung tốc độ đổi màu, số km/h cực lớn, la bàn 8 hướng, Trip/MAX/AVG/ODO)
+ *        - Trung tâm Điều khiển & Chẩn đoán 4 Tab (Kiểm tra GPS + thanh dB | Radar chống trộm | Xe & Ghim điểm | Cài đặt)
+ *   5. Tự dò GPS an toàn 4 chân RX-only (IO44, IO14, IO43 đảo, IO21 đảo) x 5 baud, hỗ trợ UBX + NMEA + BeiDou $BD.
+ *   6. Âm thanh chỉ đường (Ting-tong rẽ, Bíp rẽ ngay, Lệch tuyến, Đến nơi) & Cảnh báo vượt tốc độ qua loa ES8311.
+ *   7. Hệ thống chống trộm Radar LD2401C/LD2410C (IO3) + 5 kiểu còi + 3 mức âm lượng + 4 thời lượng (lưu NVS).
+ *   8. Ghim 3 điểm yêu thích (Nhà / Bãi xe / Điểm 3) lưu NVS & dẫn hướng chim bay trực tiếp không cần điện thoại.
+ *   9. Điều khiển Đèn IO2 (chạm hoặc giữ nút BOOT 1.5s), LED trạng thái RGB IO42, Tự động Đêm theo giờ GPS VN.
+ *  10. Tương thích 100% gói bản đồ /nav_map_<tỉnh> (esp32nav.thomas-vu.net), BLE "NavESP" và log /logs/NAVxxxxx.CSV.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,137 +23,238 @@
 #include <strings.h>
 #include <dirent.h>
 #include <unistd.h>
-#include "esp_system.h"
 #include <math.h>
 #include <string.h>
 #include <errno.h>
+
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_heap_caps.h"
 #include "libs/lz4/lz4.h"
 #include "driver/gpio.h"
-#include "driver/spi_master.h"
-#include "driver/i2c_master.h"
 #include "driver/uart.h"
 #include "driver/sdmmc_host.h"
-#include "esp_adc/adc_oneshot.h"
-#include "esp_lcd_panel_io.h"
-#include "esp_lcd_panel_ops.h"
-#include "esp_lcd_panel_vendor.h"
-#include "esp_lcd_ili9341.h"
 #include "esp_lvgl_port.h"
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_rom_crc.h"
-#include "ble_nav.h"
-
 #include "nvs.h"
 #include "nvs_flash.h"
 
-static const char *TAG = "novara";
+#include "es3c28p_hw.h"
+#include "ble_nav.h"
 
-// ===== Màn hình ES3C28P (ILI9341V 2.8" IPS SPI2) =====
-#define LCD_HOST      SPI2_HOST
-#define PIN_SCK       12
-#define PIN_MOSI      11
-#define PIN_MISO      13
-#define PIN_CS        10
-#define PIN_DC        46
-#define PIN_RST       -1
-#define PIN_BL        45
-#define LCD_W         320
-#define LCD_H         240
-#define LCD_PCLK_HZ   (40 * 1000 * 1000)
-
-// ===== Cảm ứng điện dung FT6336G (I2C0 @ 0x38) =====
-#define PIN_I2C_SDA   16
-#define PIN_I2C_SCL   15
-#define PIN_TOUCH_RST 18
-#define PIN_TOUCH_INT 17
-#define TOUCH_I2C_ADDR 0x38
+static const char *TAG = "novara_pro";
 
 // ===== Thẻ nhớ MicroSD trên ES3C28P (SDMMC SDIO 1-bit) =====
-#define PIN_SD_CLK    38
-#define PIN_SD_CMD    40
-#define PIN_SD_D0     39
-#define SD_FREQ_KHZ   20000
-#define MOUNT_POINT   "/sdcard"
-#define TILE_DIR          "tiles_min_lz4"   // tile tự render, kiểu tối giản (tools/map_render)
-#define TILE_DIR_NIGHT    "tiles_min_lz4_night"   // tile tối cho chế độ đêm; thiếu file thì dùng TILE_DIR
-#define TILE_DIR_FALLBACK "tiles_lz4"       // tile OSM gốc, dùng khi thiếu tile tự render
+#define SD_FREQ_KHZ       20000
+#define MOUNT_POINT       "/sdcard"
+#define TILE_DIR          "tiles_min_lz4"
+#define TILE_DIR_NIGHT    "tiles_min_lz4_night"
+#define TILE_DIR_FALLBACK "tiles_lz4"
 
-// ===== Ngoại vi phụ trợ trên ES3C28P =====
-#define PIN_AMP_EN      1      // FM8002E Amp enable (active LOW -> HIGH = tắt tiếng)
-#define PIN_LIGHT_RELAY 2      // Relay đèn IO2 (active LOW -> HIGH = TẮT)
-#define PIN_BAT_ADC     9      // ADC đo pin (chia áp 1/2)
-
-// ===== GPS (UART1, tự dò an toàn 4 chân ES3C28P: IO44, IO14, IO43 đảo, IO21 đảo) =====
-#define GPS_UART      UART_NUM_1
-#define GPS_BAUD      115200   // NEO-M8U (UBX)
-#define GPS_NMEA_BAUD 38400    // NEO-M9N/M10 hoặc NEO-6M cấu hình nhanh
+// ===== GPS (UART1, tự dò an toàn 4 chân ES3C28P) =====
+#define GPS_UART          UART_NUM_1
 
 // ===== Bản đồ =====
-#define TILE          256
-#define ZOOM_MIN      14
-#define ZOOM_MAX      17
-#define START_LAT     12.4892447
-#define START_LON     108.0607897
-#define START_ZOOM    16
-#define MARK_X        (LCD_W / 2)              // vị trí xe trên màn hình (tâm xoay)
-#define MARK_Y        (LCD_H * 65 / 100)       // thấp hơn giữa để thấy nhiều đường phía trước
-#define COVER_R       224        // khoảng cách xa nhất từ vị trí xe tới góc màn hình (px)
-#define GRID_W        3          // hình vuông 2*COVER_R quanh xe nằm gọn trong 3x3 tile ở mọi góc xoay
-#define GRID_H        3
-#define HEAD_MIN_MPS  1.4f       // dưới ~5 km/h hướng GPS nhiễu: giữ hướng cũ
-#define ROT_STEP      25         // chỉ xoay lại bản đồ khi hướng đổi >= 2.5 độ (đơn vị 0.1 độ)
-#define MAP_ANTIALIAS 1          // làm mịn khi xoay (0 = nhanh hơn nhưng răng cưa)
-#define COMP_W        (GRID_W * TILE)
-#define COMP_H        (GRID_H * TILE)
-#define GREY_565      0xEF5C     // ô chưa có tile: màu nền bản đồ ngày (236,233,226) dạng RGB565,
-#define GREY_NIGHT_565 0x10A3    // ... và đêm (20,22,28). Gói tỉnh bỏ tile trống nên phải trùng màu nền
-#define MAX_LABELS    12         // số tên đường tối đa trên màn hình
-#define STREET_MAX_M  30         // tên đường đang đi: đoạn đường có tên gần nhất trong phạm vi này
-#define NSLOT         (GRID_W * GRID_H)
-#define TILE_BYTES    (TILE * TILE * 2)
-#define CACHE_N       32         // 32 x 128 KB = 4 MB PSRAM
-#define MAX_REQ       ((GRID_W + 2) * (GRID_H + 2))   // ô đang hiện + 1 vòng xung quanh
+#define TILE              256
+#define ZOOM_MIN          14
+#define ZOOM_MAX          17
+#define START_LAT         12.4892447
+#define START_LON         108.0607897
+#define START_ZOOM        16
+#define MARK_X            (LCD_W / 2)
+#define MARK_Y            (LCD_H * 65 / 100)
+#define COVER_R           224
+#define GRID_W            3
+#define GRID_H            3
+#define HEAD_MIN_MPS      1.4f
+#define ROT_STEP          25
+#define MAP_ANTIALIAS     1
+#define COMP_W            (GRID_W * TILE)
+#define COMP_H            (GRID_H * TILE)
+#define MAX_LABELS        12
+#define STREET_MAX_M      30
+#define NSLOT             (GRID_W * GRID_H)
+#define TILE_BYTES        (TILE * TILE * 2)
+#define CACHE_N           32         // 32 x 128 KB = 4 MB PSRAM
+#define MAX_REQ           ((GRID_W + 2) * (GRID_H + 2))
 
-static i2c_master_bus_handle_t i2c_bus;
-static i2c_master_dev_handle_t touch_dev;
-static bool touch_ready;
-static adc_oneshot_unit_handle_t bat_adc;
-static adc_channel_t bat_adc_chan;
-static bool bat_adc_ready;
-static int bat_percent = 100;
-static bool light_on;
+// Màu nền lưới tọa độ khi chưa có tile SD (RGB565)
+#define GRID_DAY_BG       0xDF5E     // Xanh xám sáng dịu (#DCEAF2)
+#define GRID_DAY_MAJOR    0xB65B     // Lưới chính đậm nhẹ
+#define GRID_DAY_MINOR    0xCEFA     // Lưới phụ mảnh
+#define GRID_NIGHT_BG     0x10A3     // Xanh đen đêm (#10161D)
+#define GRID_NIGHT_MAJOR  0x29A7     // Lưới chính xanh thẫm
+#define GRID_NIGHT_MINOR  0x18E4     // Lưới phụ mờ
 
-static lv_obj_t *map_img;                  // ảnh ghép 3x3 tile, xoay quanh vị trí xe
+// ===== Font tiếng Việt nhúng sẵn (ASCII 0x20-0x7E + toàn bộ tiếng Việt có dấu) =====
+LV_FONT_DECLARE(font_vn_16);
+LV_FONT_DECLARE(font_vn_14);
+LV_FONT_DECLARE(font_vn_12);
+
+// ===== Trạng thái chế độ hiển thị & cài đặt người dùng =====
+enum { VIEW_MAP = 0, VIEW_HUD = 1 };
+static int cur_view = VIEW_MAP;
+static int cur_menu_tab = 0;         // 0=GPS, 1=Radar, 2=Xe/Ghim, 3=Cài đặt
+static bool auto_night = false;      // Tự động Đêm theo giờ GPS VN (18:00 - 05:30)
+static uint8_t speed_limit_kmh = 60; // 0 = Tắt, hoặc 40/50/60/70/80 km/h
+static const uint8_t SPEED_LIMIT_OPTS[] = { 0, 40, 50, 60, 70, 80 };
+
+// ===== Đồng hồ hành trình (Trip Computer + ODO lưu NVS) =====
+typedef struct {
+    double trip_m;
+    double odo_m;
+    double odo_saved_m;
+    float max_kmh;
+    int64_t move_us;
+    double last_lat, last_lon;
+    bool has_last;
+} trip_t;
+static trip_t trip;
+
+// ===== Điểm yêu thích đã ghim (lưu NVS, dẫn hướng chim bay trực tiếp) =====
+#define MAX_WAYPOINTS 3
+typedef struct {
+    bool valid;
+    double lat;
+    double lon;
+} waypoint_t;
+static waypoint_t waypoints[MAX_WAYPOINTS];
+static const char *WP_NAMES[MAX_WAYPOINTS] = { "Nhà", "Bãi xe", "Điểm 3" };
+static int active_wp = -1;           // -1 = không dẫn về điểm ghim, 0..2 = đang dẫn về điểm ghim
+
+// ===== Thành phần UI chính =====
+static lv_obj_t *map_img;
 static lv_image_dsc_t comp_dsc;
-static uint16_t *comp_buf;                 // COMP_W x COMP_H RGB565 trong PSRAM
-static int tile_key[NSLOT][4];             // lz4, z, x, y đã ghép vào mỗi ô (-1 = nền xám, -2 = cần vẽ lại)
-static lv_obj_t *lbl_status;                // hộp trạng thái góc trên trái (bấm để mở Kiểm tra GPS)
-static lv_obj_t *st_gps, *st_sv, *st_sim, *st_ble, *st_log, *st_bat, *st_fps;
-static lv_obj_t *btn_gps_check;
-static lv_obj_t *gps_panel, *gps_badge, *gps_badge_lbl, *gps_info1, *gps_info2, *gps_info3;
-static lv_obj_t *gps_btn_sim_lbl, *gps_btn_light_lbl, *gps_btn_theme_lbl;
+static uint16_t *comp_buf;
+static int tile_key[NSLOT][4];
+static lv_obj_t *lbl_status;
+static lv_obj_t *st_gps, *st_sv, *st_sim, *st_ble, *st_rad, *st_log, *st_bat;
+static lv_obj_t *btn_menu_quick, *btn_hud_quick;
+static lv_obj_t *wp_banner, *wp_banner_lbl;
+static lv_obj_t *sd_hint_bar;
 static int zoom = START_ZOOM;
-static double cx, cy;                      // vị trí xe (điểm MARK_X, MARK_Y), toạ độ pixel thế giới ở zoom hiện tại
-static volatile bool theme_night;          // giao diện đêm; app gửi lệnh hoặc đổi trực tiếp trên máy
-static const bool use_lz4 = true;          // tile LZ4 nhanh hơn RAW ~9 lần
-static bool follow = true;                 // bản đồ chạy theo vị trí GPS
-static bool heading_up = true;             // true: hướng đi ở trên; false: hướng bắc ở trên
-static float disp_heading;                 // hướng đang hiển thị (độ, đã làm mượt)
-static int map_rot = -1;                   // góc xoay bản đồ đang đặt (0.1 độ, chiều kim đồng hồ)
-static lv_obj_t *lbl_speed, *btn_follow, *lbl_mode, *arrow;
-static int fps_now, frame_avg_ms;          // thống kê 1 giây gần nhất cho nhãn trạng thái
+static double cx, cy;
+static volatile bool theme_night;
+static const bool use_lz4 = true;
+static bool follow = true;
+static bool heading_up = true;
+static float disp_heading;
+static int map_rot = -1;
+static lv_obj_t *lbl_speed, *btn_follow, *lbl_mode, *arrow, *lbl_trip_mini;
+static int fps_now, frame_avg_ms;
 static int64_t refr_start;
 static int last_frame_ms;
-static bool tiles_changed;                 // có tile mới được nạp từ lần vẽ trước
+static bool tiles_changed;
 
-// ---------- Toạ độ ----------
+// UI Splash khởi động
+static lv_obj_t *splash_scr, *splash_bar, *splash_status;
+
+// UI Buồng lái HUD Xe Máy
+static lv_obj_t *hud_layer, *hud_arc, *hud_speed_lbl, *hud_limit_lbl;
+static lv_obj_t *hud_dir_lbl, *hud_deg_lbl, *hud_time_lbl, *hud_meta_lbl;
+static lv_obj_t *hud_nav_bar, *hud_nav_lbl;
+static lv_obj_t *hud_trip_val, *hud_max_val, *hud_avg_val, *hud_odo_val;
+static lv_obj_t *hud_light_btn_lbl, *hud_btn_light;
+
+// UI Trung tâm Điều khiển & Chẩn đoán 4 Tab
+static lv_obj_t *menu_panel;
+static lv_obj_t *tab_btns[4], *tab_pages[4];
+// Tab 0: GPS Check
+static lv_obj_t *gps_badge, *gps_badge_lbl, *gps_info1, *gps_info2, *gps_info3;
+static lv_obj_t *gps_snr_bar, *gps_snr_lbl, *gps_btn_sim_lbl;
+// Tab 1: Radar & Chống trộm
+static lv_obj_t *rad_badge, *rad_badge_lbl, *rad_arm_btn, *rad_arm_lbl;
+static lv_obj_t *rad_siren_btn, *rad_siren_lbl;
+static lv_obj_t *rad_tone_lbl, *rad_vol_lbl, *rad_dur_lbl;
+// Tab 2: Xe & Điểm ghim
+static lv_obj_t *veh_light_btn, *veh_light_lbl, *veh_trip_lbl;
+static lv_obj_t *wp_row_lbl[MAX_WAYPOINTS], *wp_go_btn_lbl[MAX_WAYPOINTS];
+// Tab 3: Cài đặt & Hệ thống
+static lv_obj_t *cfg_theme_lbl, *cfg_autonight_lbl, *cfg_sound_lbl, *cfg_spd_lbl, *cfg_led_lbl;
+static lv_obj_t *cfg_sys_lbl;
+
+// Forward declarations
+static void log_event(const char *fmt, ...);
+static void update_status(void);
+static void layout_tiles(void);
+static void reload_all(void);
+static void sim_set(bool on, const char *source);
+static void theme_apply(void);
+static void set_view_mode(int view);
+static void menu_open_tab(int tab);
+static void menu_close(void);
+
+// ---------- Lưu & đọc cấu hình ứng dụng + ODO + Điểm ghim (NVS) ----------
+static void app_prefs_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("nav", NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v = 0;
+    if (nvs_get_u8(h, "night", &v) == ESP_OK) theme_night = (v != 0);
+    if (nvs_get_u8(h, "anight", &v) == ESP_OK) auto_night = (v != 0);
+    if (nvs_get_u8(h, "slim", &v) == ESP_OK) speed_limit_kmh = v;
+    uint32_t odo_dm = 0;
+    if (nvs_get_u32(h, "odo_dm", &odo_dm) == ESP_OK) {
+        trip.odo_m = odo_dm * 10.0;
+        trip.odo_saved_m = trip.odo_m;
+    }
+    for (int i = 0; i < MAX_WAYPOINTS; i++) {
+        char klat[12], klon[12];
+        snprintf(klat, sizeof(klat), "wp%d_la", i);
+        snprintf(klon, sizeof(klon), "wp%d_lo", i);
+        int32_t la = 0, lo = 0;
+        if (nvs_get_i32(h, klat, &la) == ESP_OK && nvs_get_i32(h, klon, &lo) == ESP_OK && (la != 0 || lo != 0)) {
+            waypoints[i].valid = true;
+            waypoints[i].lat = la * 1e-7;
+            waypoints[i].lon = lo * 1e-7;
+        }
+    }
+    nvs_close(h);
+}
+
+static void app_prefs_save_cfg(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("nav", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "night", theme_night ? 1 : 0);
+    nvs_set_u8(h, "anight", auto_night ? 1 : 0);
+    nvs_set_u8(h, "slim", speed_limit_kmh);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void app_prefs_save_odo(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("nav", NVS_READWRITE, &h) != ESP_OK) return;
+    uint32_t dm = (uint32_t)(trip.odo_m / 10.0);
+    nvs_set_u32(h, "odo_dm", dm);
+    nvs_commit(h);
+    nvs_close(h);
+    trip.odo_saved_m = trip.odo_m;
+}
+
+static void app_prefs_save_wp(int i)
+{
+    if (i < 0 || i >= MAX_WAYPOINTS) return;
+    nvs_handle_t h;
+    if (nvs_open("nav", NVS_READWRITE, &h) != ESP_OK) return;
+    char klat[12], klon[12];
+    snprintf(klat, sizeof(klat), "wp%d_la", i);
+    snprintf(klon, sizeof(klon), "wp%d_lo", i);
+    nvs_set_i32(h, klat, waypoints[i].valid ? (int32_t)lround(waypoints[i].lat * 1e7) : 0);
+    nvs_set_i32(h, klon, waypoints[i].valid ? (int32_t)lround(waypoints[i].lon * 1e7) : 0);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+// ---------- Toán học & Toạ độ ----------
 static void latlon_to_px(double lat, double lon, int z, double *x, double *y)
 {
     double n = TILE * pow(2, z);
@@ -165,13 +263,43 @@ static void latlon_to_px(double lat, double lon, int z, double *x, double *y)
     *y = (1.0 - log(tan(r) + 1.0 / cos(r)) / M_PI) / 2.0 * n;
 }
 
+static void px_to_latlon(double x, double y, int z, double *lat, double *lon)
+{
+    double n = TILE * pow(2, z);
+    *lon = x / n * 360.0 - 180.0;
+    double m = M_PI * (1.0 - 2.0 * y / n);
+    *lat = atan(sinh(m)) * 180.0 / M_PI;
+}
+
+static float dist_m(float la1, float lo1, float la2, float lo2)
+{
+    float dy = (la2 - la1) * 111320.0f;
+    float dx = (lo2 - lo1) * 111320.0f * cosf(la1 * (float)M_PI / 180.0f);
+    return sqrtf(dx * dx + dy * dy);
+}
+
+static float bearing_deg(float la1, float lo1, float la2, float lo2)
+{
+    float dx = (lo2 - lo1) * cosf((la1 + la2) * 0.5f * (float)M_PI / 180.0f);
+    float dy = la2 - la1;
+    float b = atan2f(dx, dy) * 180.0f / (float)M_PI;
+    return b < 0 ? b + 360.0f : b;
+}
+
+static const char *compass_dir_vn(float deg)
+{
+    static const char *DIRS[8] = { "B", "ĐB", "Đ", "ĐN", "N", "TN", "T", "TB" };
+    int idx = ((int)lroundf(deg / 45.0f)) & 7;
+    return DIRS[idx];
+}
+
 // ---------- GPS (UBX + NMEA + BeiDou + Tự dò 4 chân an toàn trên ES3C28P) ----------
 enum {
-    GPS_LINK_PROBING = 0,       // Đang quét lần đầu 4 chân
-    GPS_LINK_DISCONNECTED = 1,  // Đã quét đủ 4 chân mà 0 byte -> Chưa nối GPS
-    GPS_LINK_RAW_ONLY = 2,      // Có byte thô nhưng chưa giải mã được NMEA/UBX (sai baud / nhiễu)
-    GPS_LINK_CONNECTED = 3,     // Đã nối GPS (nhận NMEA/UBX hợp lệ), đang tìm vệ tinh
-    GPS_LINK_FIXED = 4,         // Đã khóa tọa độ hợp lệ (2D/3D Fix)
+    GPS_LINK_PROBING = 0,
+    GPS_LINK_DISCONNECTED = 1,
+    GPS_LINK_RAW_ONLY = 2,
+    GPS_LINK_CONNECTED = 3,
+    GPS_LINK_FIXED = 4,
 };
 
 typedef struct {
@@ -182,10 +310,10 @@ typedef struct {
 } gps_port_t;
 
 static const gps_port_t GPS_PORTS[] = {
-    { 44, 43, "UART", false },   // Jack UART chuẩn: GPS TX -> IO44
-    { 14, 21, "IO",   false },   // Jack IO chuẩn:   GPS TX -> IO14
-    { 43, 44, "UART", true  },   // Jack UART đảo:   GPS TX -> IO43
-    { 21, 14, "IO",   true  },   // Jack IO đảo:     GPS TX -> IO21
+    { 44, 43, "UART", false },
+    { 14, 21, "IO",   false },
+    { 43, 44, "UART", true  },
+    { 21, 14, "IO",   true  },
 };
 static const int GPS_BAUDS[] = { 9600, 38400, 115200, 19200, 57600 };
 #define GPS_PORT_COUNT (sizeof(GPS_PORTS) / sizeof(GPS_PORTS[0]))
@@ -206,35 +334,38 @@ typedef struct {
 
 typedef struct {
     bool have_pos;
-    double lat, lon;       // độ
+    double lat, lon;
     float speed_mps;
-    float heading;         // độ, hướng di chuyển
-    uint8_t fix_type;      // 0 none, 1 DR, 2 2D, 3 3D, 4 GNSS+DR, 5 time
+    float heading;
+    float alt_m;
+    uint8_t fix_type;
     bool fix_ok;
     uint8_t num_sv;
-    int64_t t_us;          // lúc nhận PVT/RMC gần nhất
-    float h_acc_m;         // sai số ngang ước tính
-    float s_acc_mps;       // sai số tốc độ ước tính; 0 = không biết (module NMEA)
-    uint16_t year;         // giờ UTC
+    int64_t t_us;
+    float h_acc_m;
+    float s_acc_mps;
+    uint16_t year;
     uint8_t month, day, hour, min, sec;
-    uint8_t sv_view;       // số vệ tinh nhìn thấy theo GSV
+    uint8_t sv_view;
     uint8_t cno_max;
     float cno_mean;
 } gps_data_t;
 
 static gps_data_t gps;
-static gps_diag_t gps_diag = { .link_state = GPS_LINK_PROBING, .rx_pin = 44, .tx_pin = 43, .port_label = "UART", .baud = 9600, .proto = "--" };
+static gps_diag_t gps_diag = {
+    .link_state = GPS_LINK_PROBING, .rx_pin = 44, .tx_pin = 43,
+    .port_label = "UART", .baud = 9600, .proto = "--"
+};
 static portMUX_TYPE gps_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t hnr_count;
 static volatile int64_t last_hnr_us;
 static volatile bool gps_rescan_req;
 static bool gps_uart_installed;
-static float gps_interp_s = 0.2f;          // nội suy vị trí tối đa bấy lâu sau lần cập nhật cuối
+static float gps_interp_s = 0.2f;
 
 static uint32_t u32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 static int32_t i32(const uint8_t *p) { return (int32_t)u32(p); }
 
-// UBX-NAV-PVT (01 07): lấy số vệ tinh, cờ fix, và vị trí/tốc độ cho NEO-M8N khi không có HNR-PVT
 static void on_nav_pvt(const uint8_t *p, int len)
 {
     if (len < 92) return;
@@ -246,6 +377,7 @@ static void on_nav_pvt(const uint8_t *p, int len)
     taskENTER_CRITICAL(&gps_lock);
     gps.fix_ok = fok;
     gps.num_sv = sv;
+    gps.alt_m = i32(p + 36) / 1000.0f;    // hMSL (mm -> m)
     if (use_pos) {
         hnr_count++;
         gps.fix_type = ft;
@@ -265,7 +397,6 @@ static void on_nav_pvt(const uint8_t *p, int len)
     taskEXIT_CRITICAL(&gps_lock);
 }
 
-// UBX-HNR-PVT (28 00, 10 Hz): vị trí, tốc độ, hướng
 static void on_hnr_pvt(const uint8_t *p, int len)
 {
     if (len < 72) return;
@@ -276,23 +407,22 @@ static void on_hnr_pvt(const uint8_t *p, int len)
     gps.fix_type = p[16];
     gps.year = p[4] | (p[5] << 8);
     gps.month = p[6]; gps.day = p[7]; gps.hour = p[8]; gps.min = p[9]; gps.sec = p[10];
+    gps.alt_m = i32(p + 32) / 1000.0f;
     gps.h_acc_m = u32(p + 52) / 1000.0f;
     gps.s_acc_mps = u32(p + 60) / 1000.0f;
     if (gps.fix_type >= 2 && gps.fix_type <= 4) {
         gps.have_pos = true;
         gps.lon = i32(p + 20) * 1e-7;
         gps.lat = i32(p + 24) * 1e-7;
-        gps.speed_mps = i32(p + 36) / 1000.0f;    // gSpeed mm/s
-        gps.heading = i32(p + 44) * 1e-5f;        // headMot
+        gps.speed_mps = i32(p + 36) / 1000.0f;
+        gps.heading = i32(p + 44) * 1e-5f;
         gps.t_us = now;
     }
     taskEXIT_CRITICAL(&gps_lock);
 }
 
-// Lệnh cấu hình đang chờ trả lời: 0 chờ, 1 ACK, -1 NAK
 static uint8_t cfg_wait_cls, cfg_wait_id;
 static volatile int cfg_result;
-
 static uint8_t ubx[1024];
 static volatile uint32_t gps_ubx_frames, gps_nmea_ok, gps_raw_bytes;
 static volatile int64_t gps_last_frame_us;
@@ -326,9 +456,6 @@ static void ubx_feed(uint8_t c)
     }
 }
 
-// ---------- Module NMEA (NEO-6M / NEO-7M / NEO-8M / ATGM336H / BeiDou) ----------
-static void log_event(const char *fmt, ...);
-
 static double nmea_coord(const char *f, const char *hemi)
 {
     double v = strtod(f, NULL);
@@ -337,7 +464,6 @@ static double nmea_coord(const char *f, const char *hemi)
     return (hemi[0] == 'S' || hemi[0] == 'W') ? -d : d;
 }
 
-// $--GGA: chất lượng fix, số vệ tinh dùng, HDOP, kèm fallback tọa độ nếu chưa có RMC
 static void on_gga(char **f, int n)
 {
     if (n < 9) return;
@@ -351,6 +477,7 @@ static void on_gga(char **f, int n)
     gps.fix_type = q > 0 ? (sv >= 4 ? 3 : 2) : 0;
     gps.num_sv = sv;
     gps.h_acc_m = f[8][0] ? strtof(f[8], NULL) * 2.5f : 0;
+    if (n > 9 && f[9][0]) gps.alt_m = strtof(f[9], NULL);
     if (has_ll && (fabs(lat) > 0.0001 || fabs(lon) > 0.0001)) {
         if (!gps.have_pos || now - gps.t_us > 1500000) {
             gps.have_pos = true;
@@ -362,7 +489,6 @@ static void on_gga(char **f, int n)
     taskEXIT_CRITICAL(&gps_lock);
 }
 
-// $--RMC: vị trí, tốc độ, hướng, giờ UTC
 static void on_rmc(char **f, int n)
 {
     if (n < 10) return;
@@ -388,7 +514,6 @@ static void on_rmc(char **f, int n)
     taskEXIT_CRITICAL(&gps_lock);
 }
 
-// $--GSV theo từng hệ vệ tinh: gộp các câu trong một nhóm, xong nhóm thì tính lại C/N0 chung
 enum { GSV_TALKERS = 6 };
 static struct { int view, sum, cnt, max, t_sum, t_cnt, t_max; } gsv[GSV_TALKERS];
 
@@ -479,7 +604,6 @@ static void gps_poll_uart(TickType_t timeout)
     }
 }
 
-// Gửi 1 lệnh UBX-CFG và chờ ACK/NAK (tối đa 2 lần, mỗi lần 500 ms)
 static bool ubx_cfg(const char *name, uint8_t cls, uint8_t id, const uint8_t *payload, int len)
 {
     uint8_t msg[48] = { 0xB5, 0x62, cls, id, len, 0 };
@@ -512,11 +636,10 @@ static void gps_config_m8u(void)
     ubx_cfg("MSG HNR-PVT", 0x06, 0x01, MSG_HNR, sizeof(MSG_HNR));
 }
 
-// Cấu hình nhẹ trên baud đang chạy (không ép đổi baud để không làm đứt module 3 dây hoặc clone)
 static void gps_config_nmea_safe(void)
 {
     gps_interp_s = 0.4f;
-    static const uint8_t NAV5[36] = { 0x01, 0x00, 4 };   // automotive mode
+    static const uint8_t NAV5[36] = { 0x01, 0x00, 4 };
     ubx_cfg("NAV5 automotive", 0x06, 0x24, NAV5, sizeof(NAV5));
 }
 
@@ -545,10 +668,9 @@ static void gps_open_rx_only(int rx_pin, int baud)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    ESP_ERROR_CHECK(uart_driver_install(GPS_UART, 8192, 0, 0, NULL, 0));
-    ESP_ERROR_CHECK(uart_param_config(GPS_UART, &cfg));
-    // Chỉ gắn chân RX trong lúc dò -> không bao giờ xung đột nếu dây TX/RX cắm đảo
-    ESP_ERROR_CHECK(uart_set_pin(GPS_UART, UART_PIN_NO_CHANGE, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    if (uart_driver_install(GPS_UART, 8192, 0, 0, NULL, 0) != ESP_OK) return;
+    uart_param_config(GPS_UART, &cfg);
+    uart_set_pin(GPS_UART, UART_PIN_NO_CHANGE, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     gps_uart_installed = true;
     uart_flush_input(GPS_UART);
 }
@@ -569,12 +691,8 @@ static void gps_diag_update(uint8_t state, const gps_port_t *port, int baud, con
     taskEXIT_CRITICAL(&gps_lock);
 }
 
-static void gps_request_rescan(void)
-{
-    gps_rescan_req = true;
-}
+static void gps_request_rescan(void) { gps_rescan_req = true; }
 
-// Tự dò an toàn 4 chân ES3C28P (IO44, IO14, IO43 đảo, IO21 đảo) + phát hiện rút dây / kiểm tra GPS
 static void gps_task(void *arg)
 {
     while (1) {
@@ -595,9 +713,7 @@ static void gps_task(void *arg)
         bool first_pass_done = false;
         int found_port = 0, found_baud = 9600;
         bool found_ubx = false;
-
-        // Quét theo tầng: lượt đầu quét 9600 qua cả 4 chân (~5.4s). Chân nào có byte thô sẽ quét hết 5 baud ngay tại chân đó.
-        static const int STAGE_BAUDS[] = { 0, 2, 1 };  // 9600 -> 115200 -> 38400
+        static const int STAGE_BAUDS[] = { 0, 2, 1 };
         int stage = 0;
 
         while (!found && !gps_rescan_req) {
@@ -666,7 +782,6 @@ static void gps_task(void *arg)
                   proto, port->label, port->rx, port->swapped ? " dao" : "", found_baud);
         gps_diag_update(GPS_LINK_CONNECTED, port, found_baud, proto);
 
-        // Chỉ gắn chân TX sau khi đã xác nhận chắc chắn chân RX hợp lệ
         uart_set_pin(GPS_UART, port->tx, port->rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
         if (found_ubx) gps_config_m8u();
         else gps_config_nmea_safe();
@@ -700,13 +815,12 @@ static void gps_init(void)
 // ---------- Chuyến đi giả lập (SIM) ----------
 static bool sim;
 static int64_t sim_t0;
-static bool sim_restart;                   // báo phần chỉ đường đặt lại tiến trình khi SIM chạy lại từ đầu
+static bool sim_restart;
 
 typedef struct { float lat, lon, speed, heading; } simpt_t;
-static simpt_t *sim_trk;                   // hành trình giả lập dọc tuyến đang có
+static simpt_t *sim_trk;
 static int sim_trk_n;
 
-// Thay dữ liệu GPS bằng điểm giả lập theo thời gian (giống HNR-PVT 10 Hz, lặp lại khi hết)
 static void sim_fill(gps_data_t *g, int64_t now)
 {
     if (sim_trk && sim_trk_n > 0) {
@@ -721,26 +835,22 @@ static void sim_fill(gps_data_t *g, int64_t now)
         g->fix_type = 3;
         g->fix_ok = true;
         g->t_us = sim_t0 + step * 100000;
-        return;
     }
-    // không có hành trình (không có tuyến): giữ nguyên dữ liệu GPS thật
 }
 
 // ---------- Ghi log chuyến đi ra thẻ SD ----------
-// /logs/NAVxxxxx.CSV: dòng "P" (2 lần/giây) và "E" (sự kiện). Task riêng ưu tiên thấp ghi qua hàng đợi,
-// fsync mỗi 2 giây; thẻ bị rút/lỗi thì đóng file và mở file mới khi thẻ đọc lại được.
 #define LOG_LINE_MAX  224
 #define LOG_SYNC_MS   2000
 static QueueHandle_t log_q;
-static volatile bool log_active;           // đang ghi được vào thẻ (hiện chấm nhỏ trên thanh trạng thái)
+static volatile bool log_active;
 static volatile uint32_t log_drops;
+static volatile bool sd_ok;
 
 static void log_put(const char *line)
 {
     if (log_q && xQueueSend(log_q, line, 0) != pdTRUE) log_drops++;
 }
 
-// Ghi 1 dòng sự kiện (gọi được từ mọi task)
 static void log_event(const char *fmt, ...)
 {
     char msg[160], line[LOG_LINE_MAX];
@@ -748,14 +858,12 @@ static void log_event(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
-    for (char *c = msg; *c; c++) if (*c == ',' || *c == '"') *c = ';';     // giữ đúng cột CSV
+    for (char *c = msg; *c; c++) if (*c == ',' || *c == '"') *c = ';';
     snprintf(line, sizeof(line), "E,%lld,,,,,,,,,,,,,,,,,,,,,,,,,,%s\n", esp_timer_get_time() / 1000, msg);
     log_put(line);
 }
 
 void nav_log_event(const char *msg) { log_event("%s", msg); }
-
-static volatile bool sd_ok;                 // thẻ đang mount và đọc được (task loader cập nhật)
 
 static FILE *log_open(void)
 {
@@ -791,13 +899,13 @@ static void logger_task(void *arg)
             f = log_open();
             if (f && !boot_logged) {
                 esp_reset_reason_t r = esp_reset_reason();
-                fprintf(f, "E,%lld,,,,,,,,,,,,,,,,,,,,,,,khoi dong; ly do reset %s\n", esp_timer_get_time() / 1000,
+                fprintf(f, "E,%lld,,,,,,,,,,,,,,,,,,,,,,,khoi dong Novara Pro v2; reset %s\n", esp_timer_get_time() / 1000,
                         r < sizeof(RESET) / sizeof(RESET[0]) ? RESET[r] : "?");
                 boot_logged = true;
             }
         }
         if (got && f && fputs(line, f) < 0) {
-            fclose(f);                                     // thẻ lỗi/bị rút: mở file mới khi thẻ đọc lại được
+            fclose(f);
             f = NULL;
         }
         if (f && xTaskGetTickCount() - last_sync > pdMS_TO_TICKS(LOG_SYNC_MS)) {
@@ -814,32 +922,64 @@ static void logger_task(void *arg)
 static void log_init(void)
 {
     log_q = xQueueCreate(48, LOG_LINE_MAX);
-    xTaskCreatePinnedToCore(logger_task, "logger", 4096, NULL, 2, NULL, 1);
+    xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, 2, NULL, 1);
+}
+
+// ---------- Thẻ nhớ MicroSD (SDMMC SDIO 1-bit) ----------
+static sdmmc_card_t *sd_card;
+
+static bool sd_try_mount(void)
+{
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.max_freq_khz = SD_FREQ_KHZ;
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.width = 1;
+    slot.clk = PIN_SD_CLK;
+    slot.cmd = PIN_SD_CMD;
+    slot.d0  = PIN_SD_D0;
+    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
+        .format_if_mount_failed = false,
+        .max_files = 8,
+        .allocation_unit_size = 16 * 1024,
+    };
+    esp_err_t ret = esp_vfs_fat_sdmmc_mount(MOUNT_POINT, &host, &slot, &mount_cfg, &sd_card);
+    if (ret != ESP_OK) {
+        sd_card = NULL;
+        return false;
+    }
+    ESP_LOGI(TAG, "Mount SD SDIO 1-bit OK (CLK=%d CMD=%d D0=%d)", PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0);
+    return true;
+}
+
+static void sd_unmount(void)
+{
+    if (!sd_card) return;
+    esp_vfs_fat_sdcard_unmount(MOUNT_POINT, sd_card);
+    sd_card = NULL;
 }
 
 // ---------- Cache tile trong PSRAM ----------
-enum { T_FREE, T_LOADING, T_READY, T_EMPTY };   // EMPTY = không có file, khỏi thử lại
+enum { T_FREE, T_LOADING, T_READY, T_EMPTY };
 
 typedef struct {
-    int key[4];             // lz4, z, x, y
+    int key[4];
     int state;
     uint32_t last_use;
-    lv_image_dsc_t dsc;     // trỏ vào buf, cho lv_image_set_src
-    uint8_t *buf;           // 256x256 RGB565
+    lv_image_dsc_t dsc;
+    uint8_t *buf;
 } tile_t;
 
 static tile_t cache[CACHE_N];
-static SemaphoreHandle_t cache_mtx;        // bảo vệ cache[], req[], vis[]
+static SemaphoreHandle_t cache_mtx;
 static uint32_t use_tick;
-static int req[MAX_REQ][4], req_n;         // hàng đợi tile cần nạp, ưu tiên từ đầu
-static int vis[NSLOT][4], vis_n;           // tile đang hiện, không được thay
+static int req[MAX_REQ][4], req_n;
+static int vis[NSLOT][4], vis_n;
 static TaskHandle_t loader_handle;
-static volatile bool tiles_ready;          // loader báo có tile mới, timer LVGL vẽ lại
+static volatile bool tiles_ready;
+static volatile bool any_sd_tile_loaded;
 static volatile int last_load_ms;
-static bool sd_ok_shown = true;            // trạng thái SD đang hiện trên nhãn (task LVGL)
-
-static bool sd_try_mount(void);
-static void sd_unmount(void);
+static bool sd_ok_shown = true;
 
 static bool key_eq(const int *a, const int *b) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3]; }
 
@@ -851,7 +991,6 @@ static tile_t *cache_find(const int *key)
     return NULL;
 }
 
-// Chọn ô cache để nạp tile mới: ô trống, nếu hết thì ô lâu nhất không dùng và không đang hiện
 static tile_t *cache_victim(void)
 {
     tile_t *best = NULL;
@@ -866,50 +1005,44 @@ static tile_t *cache_victim(void)
     return best;
 }
 
-// ---------- Task nạp tile (chỉ task này đọc thẻ SD) ----------
-enum { LOAD_OK, LOAD_MISSING, LOAD_ERROR };   // MISSING: không có file/file hỏng; ERROR: lỗi đọc thẻ
+enum { LOAD_OK, LOAD_MISSING, LOAD_ERROR };
 
-// ---------- Gói bản đồ /navmap (xem tools/map_render/pack.py) ----------
-// Mỗi tỉnh một thư mục ở gốc thẻ: /nav_map_<tỉnh> (ví dụ /nav_map_daklak), thư mục cũ /navmap vẫn đọc.
-// Trong đó mỗi ô z14 một file <day|night>/<x14>/<y14>.pak: tile z14-17 trong ô và tên đường của ô (chỉ gói ngày).
-// "NPK1", u16 n, u16 0, u32 str_off, u32 str_len, n x {u8 z, u8 rx, u8 ry, u8 0, u32 off, u32 len}, rồi dữ liệu.
-// Mỗi tile trong gói giống hệt một file .bin rời. Không có /navmap thì dùng thư mục tile rời như cũ.
-#define NAVMAP_MAX_ROOTS 8         // số thư mục bản đồ (tỉnh) tối đa trên thẻ
-#define PACK_SLOTS  5            // gói đang mở (FATFS max_files 8: còn chỗ cho file log và tile rời)
+#define NAVMAP_MAX_ROOTS 8
+#define PACK_SLOTS       5
 typedef struct {
-    int set, x, y;               // set 0 ngày, 1 đêm; -1 = ô trống
-    bool missing;                // không có file gói cho ô này
+    int set, x, y;
+    bool missing;
     FILE *f;
     uint16_t n;
     uint32_t str_off, str_len;
-    uint8_t *idx;                // n x 12 byte
+    uint8_t *idx;
     uint32_t last;
 } pack_t;
 static pack_t packs[PACK_SLOTS] = { [0 ... PACK_SLOTS - 1] = { .set = -1 } };
 static uint32_t pack_tick;
-static int navmap_state = -1;    // -1 chưa kiểm, 0 không có, 1 có
+static int navmap_state = -1;
 static char navmap_roots[NAVMAP_MAX_ROOTS][32];
-static int navmap_n;
+static volatile int navmap_n;
 
-// Tìm các thư mục bản đồ ở gốc thẻ (một lần sau mỗi lần mount)
 static bool navmap_present(void)
 {
     if (navmap_state < 0) {
-        navmap_n = 0;
+        int found = 0;
         DIR *d = opendir(MOUNT_POINT);
         struct dirent *e;
         char list[160] = "";
-        while (d && (e = readdir(d)) && navmap_n < NAVMAP_MAX_ROOTS) {
+        while (d && (e = readdir(d)) && found < NAVMAP_MAX_ROOTS) {
             if (e->d_type != DT_DIR) continue;
             if (strcasecmp(e->d_name, "navmap") != 0 && strncasecmp(e->d_name, "nav_map_", 8) != 0) continue;
             if (strlen(e->d_name) >= sizeof(navmap_roots[0])) continue;
-            strcpy(navmap_roots[navmap_n++], e->d_name);
+            strcpy(navmap_roots[found++], e->d_name);
             if (strlen(list) + strlen(e->d_name) + 2 < sizeof(list)) { strcat(list, " "); strcat(list, e->d_name); }
         }
         if (d) closedir(d);
-        navmap_state = navmap_n > 0;
-        ESP_LOGI(TAG, "Thu muc ban do:%s", navmap_n ? list : " khong co, dung tile roi");
-        log_event("thu muc ban do:%s", navmap_n ? list : " khong co");
+        navmap_n = found;
+        navmap_state = found > 0;
+        ESP_LOGI(TAG, "Thu muc ban do:%s", found ? list : " khong co");
+        log_event("thu muc ban do:%s", found ? list : " khong co");
     }
     return navmap_state == 1;
 }
@@ -922,9 +1055,9 @@ static void pack_close_all(void)
         packs[i] = (pack_t){ .set = -1 };
     }
     navmap_state = -1;
+    navmap_n = 0;
 }
 
-// Gói của ô (set, x14, y14) từ bộ nhớ đệm, mở nếu chưa có; NULL nếu không có gói
 static pack_t *pack_get(int set, int x14, int y14)
 {
     pack_t *v = &packs[0];
@@ -941,7 +1074,7 @@ static pack_t *pack_get(int set, int x14, int y14)
     *v = (pack_t){ .set = set, .x = x14, .y = y14, .last = ++pack_tick };
     char path[320];
     FILE *f = NULL;
-    for (int r = 0; r < navmap_n && !f; r++) {         // ô thuộc tỉnh nào thì nằm trong thư mục tỉnh đó
+    for (int r = 0; r < navmap_n && !f; r++) {
         snprintf(path, sizeof(path), MOUNT_POINT "/%s/%s/%d/%d.pak", navmap_roots[r], set ? "night" : "day", x14, y14);
         f = fopen(path, "rb");
     }
@@ -966,7 +1099,6 @@ static pack_t *pack_get(int set, int x14, int y14)
     return v;
 }
 
-// Mở tile (z, x, y) trong gói của bộ set; trả FILE* đã đặt ở đầu tile (không được đóng)
 static FILE *pack_tile(int set, int z, int x, int y)
 {
     if (z < 14) return NULL;
@@ -987,20 +1119,16 @@ static int load_tile(const int *key, uint8_t *dst, uint8_t *tmp)
 {
     char path[64];
     int64_t t0 = esp_timer_get_time();
-    // Ưu tiên tile tự render (TILE_DIR), thiếu file thì dùng tile OSM (TILE_DIR_FALLBACK)
-    // key[0]: bit0 = LZ4, bit1 = đêm (đêm: thử TILE_DIR_NIGHT trước)
     const bool lz = key[0] & 1, night = key[0] & 2;
-    // Thứ tự: gói đêm, tile rời đêm, gói ngày, tile rời ngày, tile OSM. Tile trong gói: không đóng file gói.
     FILE *f = NULL;
     bool own = true;
-    const char *src = "roi";
     bool packs_on = lz && navmap_present();
-    if (packs_on && night && (f = pack_tile(1, key[1], key[2], key[3]))) { own = false; src = "goi dem"; }
+    if (packs_on && night && (f = pack_tile(1, key[1], key[2], key[3]))) own = false;
     if (!f && night) {
         snprintf(path, sizeof(path), MOUNT_POINT "/%s/%d/%d/%d.bin", lz ? TILE_DIR_NIGHT : "tiles", key[1], key[2], key[3]);
         f = fopen(path, "rb");
     }
-    if (!f && packs_on && (f = pack_tile(0, key[1], key[2], key[3]))) { own = false; src = "goi ngay"; }
+    if (!f && packs_on && (f = pack_tile(0, key[1], key[2], key[3]))) own = false;
     if (!f) {
         snprintf(path, sizeof(path), MOUNT_POINT "/%s/%d/%d/%d.bin", lz ? TILE_DIR : "tiles", key[1], key[2], key[3]);
         f = fopen(path, "rb");
@@ -1011,69 +1139,61 @@ static int load_tile(const int *key, uint8_t *dst, uint8_t *tmp)
     }
     if (!f) {
         if (errno == ENOENT) return LOAD_MISSING;
-        ESP_LOGE(TAG, "tile %d/%d/%d: fopen loi errno %d", key[1], key[2], key[3], errno);
         return LOAD_ERROR;
     }
 
     int res = LOAD_OK;
     uint8_t hdr[12];
-    int64_t t1 = t0, t2 = t0;
     if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr)) {
         res = LOAD_ERROR;
     } else if (hdr[0] != LV_IMAGE_HEADER_MAGIC || hdr[1] != LV_COLOR_FORMAT_RGB565) {
         res = LOAD_MISSING;
     } else if (lz) {
-        // Sau header ảnh là header nén: method, compressed_len, raw_len (uint32 mỗi cái)
         uint32_t ch[3];
         if (fread(ch, 1, sizeof(ch), f) != sizeof(ch)) res = LOAD_ERROR;
         else if (ch[0] != 2 || ch[1] > TILE_BYTES + 1024 || ch[2] != TILE_BYTES) res = LOAD_MISSING;
         else if (fread(tmp, 1, ch[1], f) != ch[1]) res = LOAD_ERROR;
-        t1 = esp_timer_get_time();
         if (res == LOAD_OK && LZ4_decompress_safe((const char *)tmp, (char *)dst, ch[1], TILE_BYTES) != TILE_BYTES) {
             res = LOAD_MISSING;
         }
-        t2 = esp_timer_get_time();
     } else {
         if (fread(dst, 1, TILE_BYTES, f) != TILE_BYTES) res = LOAD_ERROR;
-        t1 = t2 = esp_timer_get_time();
     }
     if (own) fclose(f);
-    last_load_ms = (int)((t2 - t0) / 1000);
-    ESP_LOGD(TAG, "tile %d/%d/%d %s %s: read %lld ms, decode %lld ms%s", key[1], key[2], key[3], lz ? "LZ4" : "RAW", src,
-             (t1 - t0) / 1000, (t2 - t1) / 1000, res == LOAD_OK ? "" : res == LOAD_ERROR ? " SD ERROR" : " BAD FILE");
+    if (res == LOAD_OK) any_sd_tile_loaded = true;
+    last_load_ms = (int)((esp_timer_get_time() - t0) / 1000);
     return res;
 }
 
-// Thẻ lỗi (hoặc bị rút ra): unmount rồi thử mount lại mỗi giây
 static void sd_recover(void)
 {
     sd_ok = false;
-    log_event("loi the SD; mount lai");
-    tiles_ready = true;        // để timer LVGL cập nhật nhãn "SD error"
+    tiles_ready = true;
     pack_close_all();
     sd_unmount();
     do {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(3000));   // Thử lại mỗi 3 giây (không spam CPU khi chạy không thẻ SD)
     } while (!sd_try_mount());
     ESP_LOGI(TAG, "SD mount lai OK");
+    log_event("SD mount lai OK");
     sd_ok = true;
-    tiles_ready = true;        // xếp lại các ô để xin nạp lại tile còn thiếu
+    tiles_ready = true;
 }
 
-static volatile int st_want_x = -1, st_want_y = -1;   // ô z14 ở giữa màn hình (layout_tiles đặt)
+static volatile int st_want_x = -1, st_want_y = -1;
 static int st_have_x = -1, st_have_y = -1;
 static void streets_window_load(int x14, int y14);
 
 static void loader_task(void *arg)
 {
-    uint8_t *tmp = heap_caps_malloc(TILE_BYTES + 1024, MALLOC_CAP_SPIRAM);   // dữ liệu nén đọc từ thẻ
+    uint8_t *tmp = heap_caps_malloc(TILE_BYTES + 1024, MALLOC_CAP_SPIRAM);
     while (1) {
-        if (!sd_ok) sd_recover();    // lúc khởi động không mount được, hoặc thẻ vừa lỗi
+        if (!sd_ok) sd_recover();
         int wx = st_want_x, wy = st_want_y;
         if (wx >= 0 && (wx != st_have_x || wy != st_have_y) && navmap_present()) {
             st_have_x = wx;
             st_have_y = wy;
-            streets_window_load(wx, wy);      // tên đường 3x3 ô z14 quanh vị trí, từ các gói ngày
+            streets_window_load(wx, wy);
         }
         int key[4];
         tile_t *t = NULL;
@@ -1081,7 +1201,7 @@ static void loader_task(void *arg)
         while (req_n > 0 && !t) {
             memcpy(key, req[0], sizeof(key));
             memmove(req[0], req[1], (--req_n) * sizeof(req[0]));
-            if (cache_find(key)) continue;          // đã có hoặc đang nạp
+            if (cache_find(key)) continue;
             t = cache_victim();
             if (!t) break;
             memcpy(t->key, key, sizeof(key));
@@ -1095,7 +1215,6 @@ static void loader_task(void *arg)
         }
         int res = load_tile(key, t->buf, tmp);
         xSemaphoreTake(cache_mtx, portMAX_DELAY);
-        // Lỗi đọc thẻ không lưu vào cache (sẽ thử lại sau khi mount lại), chỉ file thiếu mới đánh dấu EMPTY
         t->state = res == LOAD_OK ? T_READY : res == LOAD_MISSING ? T_EMPTY : T_FREE;
         t->last_use = ++use_tick;
         xSemaphoreGive(cache_mtx);
@@ -1119,156 +1238,14 @@ static void cache_init(void)
         t->dsc.data = t->buf;
         t->dsc.data_size = TILE_BYTES;
     }
-    xTaskCreatePinnedToCore(loader_task, "tiles", 4096, NULL, 3, &loader_handle, 1);
+    xTaskCreatePinnedToCore(loader_task, "tiles", 8192, NULL, 3, &loader_handle, 1);
 }
 
-// ---------- Đọc pin & cập nhật trạng thái + bảng Kiểm tra GPS ----------
-static void battery_poll(void)
-{
-    static int64_t last_bat_us;
-    if (!bat_adc_ready) return;
-    int64_t now = esp_timer_get_time();
-    if (last_bat_us && now - last_bat_us < 3000000) return;
-    last_bat_us = now;
-    int raw = 0;
-    if (adc_oneshot_read(bat_adc, bat_adc_chan, &raw) != ESP_OK) return;
-    // ESP32-S3 ADC_ATTEN_DB_12 ~0..3100 mV, cầu chia áp 1/2 -> nhân 2
-    int mv = (raw * 3100 / 4095) * 2;
-    int pct = (mv - 3300) * 100 / (4200 - 3300);
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    bat_percent = (bat_percent * 3 + pct) / 4;
-}
-
-static void update_gps_panel(const gps_data_t *g, const gps_diag_t *d)
-{
-    if (!gps_panel || lv_obj_has_flag(gps_panel, LV_OBJ_FLAG_HIDDEN)) return;
-    uint32_t col = 0x40C8FF;
-    const char *badge = "DANG DO 4 CHAN GPS...";
-    switch (d->link_state) {
-    case GPS_LINK_FIXED:
-        col = 0x22C55E;
-        badge = (g->fix_type >= 3) ? "ĐÃ NỐI - FIX 3D OK" : "ĐÃ NỐI - FIX 2D OK";
-        break;
-    case GPS_LINK_CONNECTED:
-        col = 0x38BDF8;
-        badge = "ĐÃ NỐI GPS - CHỜ VỆ TINH";
-        break;
-    case GPS_LINK_RAW_ONLY:
-        col = 0xF59E0B;
-        badge = "CÓ TÍN HIỆU - ĐANG KHỚP BAUD";
-        break;
-    case GPS_LINK_PROBING:
-        col = 0x38BDF8;
-        badge = "ĐANG DÒ 4 CHÂN GPS...";
-        break;
-    case GPS_LINK_DISCONNECTED:
-        col = 0xEF4444;
-        badge = "CHƯA NỐI GPS (0 BYTE)";
-        break;
-    }
-    lv_obj_set_style_bg_color(gps_badge, lv_color_hex(col), 0);
-    lv_label_set_text(gps_badge_lbl, badge);
-
-    if (d->link_state == GPS_LINK_FIXED || d->link_state == GPS_LINK_CONNECTED) {
-        lv_label_set_text_fmt(gps_info1, "Cổng: %s IO%d%s - %d - %s (%lu câu)",
-                              d->port_label, d->rx_pin, d->swapped ? " (đảo)" : "",
-                              d->baud, d->proto, (unsigned long)d->valid_frames);
-        lv_label_set_text_fmt(gps_info2, "Vệ tinh: Dùng %d / Thấy %d - Sóng max %d dB",
-                              g->num_sv, g->sv_view, g->cno_max);
-        if (d->link_state == GPS_LINK_FIXED && g->have_pos) {
-            lv_label_set_text_fmt(gps_info3, "Tọa độ: %.5f, %.5f - %02d:%02d VN",
-                                  g->lat, g->lon, (g->hour + 7) % 24, g->min);
-        } else if (g->sv_view == 0) {
-            lv_label_set_text(gps_info3, "Dây GPS OK! Mang ăng-ten ra trời thoáng");
-        } else {
-            lv_label_set_text_fmt(gps_info3, "Đang bắt %d vệ tinh - giữ yên để khóa", g->sv_view);
-        }
-    } else if (d->link_state == GPS_LINK_RAW_ONLY) {
-        lv_label_set_text_fmt(gps_info1, "IO%d có %lu B thô - đang thử %d baud",
-                              d->rx_pin, (unsigned long)d->raw_bytes, d->baud);
-        lv_label_set_text(gps_info2, "Phát hiện dữ liệu UART, chưa khớp giao thức");
-        lv_label_set_text(gps_info3, "Kiểm tra dây GND chung hoặc bấm Dò lại");
-    } else if (d->link_state == GPS_LINK_PROBING) {
-        lv_label_set_text_fmt(gps_info1, "Đang dò %s IO%d%s @ %d baud (%lu B)...",
-                              d->port_label, d->rx_pin, d->swapped ? " (đảo)" : "",
-                              d->baud, (unsigned long)d->raw_bytes);
-        lv_label_set_text(gps_info2, "Tự động kiểm tra IO44, IO14, IO43, IO21");
-        lv_label_set_text(gps_info3, "An toàn cả khi cắm ngược dây TX / RX");
-    } else {
-        lv_label_set_text(gps_info1, "Không thấy dữ liệu trên IO44, IO14, IO43, IO21");
-        lv_label_set_text(gps_info2, "Đấu: GPS TX -> IO44 (hoặc IO14), GND chung");
-        lv_label_set_text(gps_info3, "Kiểm tra đèn nguồn 5V/3.3V trên module GPS");
-    }
-    if (gps_btn_sim_lbl) lv_label_set_text(gps_btn_sim_lbl, sim ? "Tắt SIM" : "SIM");
-    if (gps_btn_light_lbl) lv_label_set_text(gps_btn_light_lbl, light_on ? "Tắt đèn" : "Đèn");
-    if (gps_btn_theme_lbl) lv_label_set_text(gps_btn_theme_lbl, theme_night ? "Ngày" : "Đêm");
-}
-
-static void update_status(void)
-{
-    sd_ok_shown = sd_ok;
-    battery_poll();
-    taskENTER_CRITICAL(&gps_lock);
-    gps_data_t g = gps;
-    gps_diag_t d = gps_diag;
-    taskEXIT_CRITICAL(&gps_lock);
-
-    bool fix3d = g.fix_ok && (g.fix_type == 3 || g.fix_type == 4), fix2d = g.fix_ok && g.fix_type == 2;
-    uint32_t gps_col = 0x909090;
-    if (fix3d) {
-        gps_col = 0x40E060;
-        lv_label_set_text_fmt(st_sv, "%d", g.num_sv);
-    } else if (fix2d) {
-        gps_col = 0xFFA030;
-        lv_label_set_text_fmt(st_sv, "%d", g.num_sv);
-    } else if (d.link_state == GPS_LINK_CONNECTED) {
-        gps_col = 0x38BDF8;
-        lv_label_set_text_fmt(st_sv, "0/%d", g.sv_view);
-    } else if (d.link_state == GPS_LINK_RAW_ONLY) {
-        gps_col = 0xFFA030;
-        lv_label_set_text(st_sv, "BAUD");
-    } else if (d.link_state == GPS_LINK_PROBING) {
-        gps_col = 0x38BDF8;
-        lv_label_set_text(st_sv, "DO");
-    } else {
-        gps_col = 0xFF4848;
-        lv_label_set_text(st_sv, "NO GPS");
-    }
-    lv_obj_set_style_text_color(st_gps, lv_color_hex(gps_col), 0);
-    lv_obj_set_style_text_color(st_sv, lv_color_hex(d.link_state == GPS_LINK_DISCONNECTED ? 0xFF6060 : 0xFFFFFF), 0);
-    if (btn_gps_check) {
-        lv_obj_set_style_border_width(btn_gps_check, 2, 0);
-        lv_obj_set_style_border_color(btn_gps_check, lv_color_hex(gps_col), 0);
-    }
-
-    if (sim) lv_obj_remove_flag(st_sim, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(st_sim, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_text_color(st_ble, lv_color_hex(ble_nav_connected() ? 0x40A0FF : 0x606060), 0);
-    if (log_active) lv_obj_remove_flag(st_log, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(st_log, LV_OBJ_FLAG_HIDDEN);
-    if (st_bat) {
-        lv_label_set_text_fmt(st_bat, "%d%%", bat_percent);
-        lv_obj_set_style_text_color(st_bat, lv_color_hex(bat_percent < 20 ? 0xFF5050 : 0xB0E0B0), 0);
-    }
-    if (!sd_ok_shown) {
-        lv_obj_set_style_text_color(st_fps, lv_color_hex(0xFF5050), 0);
-        lv_label_set_text(st_fps, "No SD");
-    } else {
-        lv_obj_set_style_text_color(st_fps, lv_color_hex(0xB0B0B0), 0);
-        lv_label_set_text_fmt(st_fps, "%dfps", fps_now);
-    }
-    update_gps_panel(&g, &d);
-}
-
-// ---------- Tên đường (streets.bin, xem tools/map_render/streets_bin.py) ----------
-LV_FONT_DECLARE(font_vn_16);
-LV_FONT_DECLARE(font_vn_14);
-LV_FONT_DECLARE(font_vn_12);
+// ---------- Tên đường (streets.bin + gói bản đồ tỉnh) ----------
 extern const uint8_t streets_bin_start[] asm("_binary_streets_bin_start");
 
 typedef struct {
-    double mx, my;          // toạ độ Mercator chuẩn hoá 0..1 (nhân TILE*2^z ra pixel thế giới)
+    double mx, my;
     uint16_t name;
     uint8_t prio;
 } label_t;
@@ -1277,26 +1254,24 @@ typedef struct {
     uint16_t name;
     uint8_t prio;
     uint16_t n;
-    float *pts;             // n cặp lat, lon (độ)
+    float *pts;
     float lat0, lat1, lon0, lon1;
 } road_t;
 
-// Tên đường dùng chung một bảng tên chỉ thêm, không xoá (con trỏ tên luôn còn hiệu lực).
-// Nhãn và đoạn đường thì thay cả bộ khi đổi vùng (task LVGL hoặc đang khoá LVGL mới được đọc).
 static char **st_names;
-static uint16_t *st_name_w;  // độ rộng chữ (px) theo font nhãn, 0 = chưa đo
+static uint16_t *st_name_w;
 static int n_names, cap_names;
-static int *name_hash;       // bảng băm mở: chỉ số tên + 1, 0 = trống
+static int *name_hash;
 static int hash_cap;
 static label_t *st_labels;
 static int n_labels;
 static road_t *st_roads;
 static int n_roads;
 static lv_obj_t *lbl_pool[MAX_LABELS];
-static int lbl_pool_name[MAX_LABELS];        // tên đang gán cho mỗi nhãn (-1 = ẩn)
+static int lbl_pool_name[MAX_LABELS];
 static lv_obj_t *lbl_street;
 static bool labels_on = true;
-static bool route_on;                       // có tuyến chỉ đường (route.bin)
+static bool route_on;
 
 static int32_t rd_i32(const uint8_t *p) { int32_t v; memcpy(&v, p, 4); return v; }
 static uint16_t rd_u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -1308,7 +1283,6 @@ static uint32_t name_hash_of(const uint8_t *p, int len)
     return h;
 }
 
-// Chỉ số của tên trong bảng chung, thêm nếu chưa có; -1 nếu hết bộ nhớ
 static int name_intern(const uint8_t *p, int len)
 {
     if (2 * (n_names + 1) > hash_cap) {
@@ -1355,12 +1329,10 @@ static int label_cmp(const void *a, const void *b)
     return (int)((const label_t *)a)->prio - (int)((const label_t *)b)->prio;
 }
 
-// Ghép các khối "STR1" (streets.bin nhúng sẵn, hoặc phần tên đường trong các gói) thành bộ nhãn/đường
-// mới rồi thay bộ cũ. Gọi khi đang giữ khoá LVGL (hoặc trước khi LVGL chạy).
 static void streets_merge(const uint8_t *const *chunks, int n_chunks)
 {
     int tot_l = 0, tot_r = 0;
-    for (int c = 0; c < n_chunks; c++) {               // đếm trước để cấp phát một lần
+    for (int c = 0; c < n_chunks; c++) {
         const uint8_t *p = chunks[c];
         if (memcmp(p, "STR1", 4) != 0) continue;
         p += 4;
@@ -1375,7 +1347,6 @@ static void streets_merge(const uint8_t *const *chunks, int n_chunks)
     if (!labels || !roads) {
         heap_caps_free(labels);
         heap_caps_free(roads);
-        ESP_LOGE(TAG, "Ten duong: het bo nho (%d nhan, %d duong)", tot_l, tot_r);
         return;
     }
     int nl_out = 0, nr_out = 0;
@@ -1429,7 +1400,7 @@ static void streets_merge(const uint8_t *const *chunks, int n_chunks)
         }
         heap_caps_free(gid);
     }
-    qsort(labels, nl_out, sizeof(label_t), label_cmp);   // update_labels cần sắp theo priority
+    qsort(labels, nl_out, sizeof(label_t), label_cmp);
     for (int i = 0; i < n_roads; i++) heap_caps_free(st_roads[i].pts);
     heap_caps_free(st_roads);
     heap_caps_free(st_labels);
@@ -1437,22 +1408,18 @@ static void streets_merge(const uint8_t *const *chunks, int n_chunks)
     n_labels = nl_out;
     st_roads = roads;
     n_roads = nr_out;
-    ESP_LOGI(TAG, "Ten duong: %d khoi, %d ten (tong), %d nhan, %d duong", n_chunks, n_names, n_labels, n_roads);
 }
 
-// Lúc khởi động: dữ liệu nhúng sẵn (vùng Buôn Ma Thuột). Có /navmap thì task nạp tile thay bằng dữ liệu trong gói.
 static void streets_init(void)
 {
     const uint8_t *c = streets_bin_start;
     streets_merge(&c, 1);
 }
 
-// Task nạp tile: đọc phần tên đường của 3x3 gói ngày quanh ô (x14, y14) rồi thay bộ đang dùng
 static void streets_window_load(int x14, int y14)
 {
     uint8_t *bufs[9];
     int n = 0;
-    int64_t t0 = esp_timer_get_time();
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
             pack_t *p = pack_get(0, x14 + dx, y14 + dy);
@@ -1466,44 +1433,39 @@ static void streets_window_load(int x14, int y14)
             bufs[n++] = b;
         }
     }
-    int64_t t1 = esp_timer_get_time();
     lvgl_port_lock(0);
     streets_merge((const uint8_t *const *)bufs, n);
     lvgl_port_unlock();
     for (int i = 0; i < n; i++) heap_caps_free(bufs[i]);
-    ESP_LOGI(TAG, "Ten duong vung %d,%d: %d goi, doc %lld ms, ghep %lld ms", x14, y14, n,
-             (t1 - t0) / 1000, (esp_timer_get_time() - t1) / 1000);
 }
 
-// Vẽ tên đường đứng thẳng tại vị trí đã xoay theo bản đồ; ưu tiên đường lớn, bỏ nhãn chồng nhau
 static void update_labels(void)
 {
     int used = 0;
-    if (labels_on && st_labels) {
-        int max_prio = zoom >= 17 ? 6 : zoom == 16 ? 5 : zoom == 15 ? 4 : 2;   // zoom nhỏ chỉ hiện đường lớn
+    if (cur_view == VIEW_MAP && labels_on && st_labels) {
+        int max_prio = zoom >= 17 ? 6 : zoom == 16 ? 5 : zoom == 15 ? 4 : 2;
         double scale = TILE * pow(2, zoom);
         float a = map_rot * (float)M_PI / 1800.0f, ca = cosf(a), sa = sinf(a);
         lv_area_t boxes[MAX_LABELS];
         int names[MAX_LABELS];
         for (int i = 0; i < n_labels && used < MAX_LABELS; i++) {
             const label_t *l = &st_labels[i];
-            if (l->prio > max_prio) break;             // nhãn đã sắp theo priority
+            if (l->prio > max_prio) break;
             float dx = (float)(l->mx * scale - cx), dy = (float)(l->my * scale - cy);
             if (fabsf(dx) > 300 || fabsf(dy) > 300) continue;
             int sx = MARK_X + (int)(dx * ca - dy * sa), sy = MARK_Y + (int)(dx * sa + dy * ca);
             bool dup = false;
-            for (int k = 0; k < used && !dup; k++) dup = names[k] == l->name;   // mỗi tên 1 nhãn
+            for (int k = 0; k < used && !dup; k++) dup = names[k] == l->name;
             if (dup) continue;
             if (!st_name_w[l->name]) {
                 lv_point_t sz;
                 lv_text_get_size(&sz, st_names[l->name], &font_vn_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
                 st_name_w[l->name] = sz.x + 8;
             }
-            int w = st_name_w[l->name], h = 24;          // line_height font 14 px (22) + đệm 2*1 px
+            int w = st_name_w[l->name], h = 24;
             lv_area_t b = { sx - w / 2, sy - h / 2, sx + w / 2, sy + h / 2 };
-            // trong vùng bản đồ, tránh nút bên phải, ô tốc độ/thanh tên đường bên dưới và mũi tên xe
-            if (b.x1 < 2 || b.y1 < (route_on ? 74 : 22) || b.x2 > 252 || b.y2 > 186) continue;   // dưới ô chỉ dẫn/trạng thái
-            if (b.x1 < 130 && b.y2 > 150) continue;     // ô tốc độ góc dưới trái
+            if (b.x1 < 2 || b.y1 < (route_on ? 74 : 26) || b.x2 > 266 || b.y2 > 184) continue;
+            if (b.x1 < 135 && b.y2 > 152) continue;
             if (b.x1 < MARK_X + 18 && b.x2 > MARK_X - 18 && b.y1 < MARK_Y + 18 && b.y2 > MARK_Y - 18) continue;
             bool hit = false;
             for (int k = 0; k < used && !hit; k++) {
@@ -1530,7 +1492,6 @@ static void update_labels(void)
     }
 }
 
-// Tên đường đang đi: đoạn đường có tên gần nhất (<= STREET_MAX_M), ưu tiên đoạn cùng hướng đi
 static const char *current_street(double lat, double lon, float heading, bool moving)
 {
     if (!st_roads) return NULL;
@@ -1542,49 +1503,45 @@ static const char *current_street(double lat, double lon, float heading, bool mo
         const road_t *r = &st_roads[i];
         if (lat < r->lat0 - marg || lat > r->lat1 + marg || lon < r->lon0 - marg || lon > r->lon1 + marg) continue;
         for (int k = 0; k + 1 < r->n; k++) {
-            // toạ độ phẳng (m) với gốc tại vị trí xe
             float ax = (r->pts[2 * k + 1] - lon) * m_lon, ay = (r->pts[2 * k] - lat) * m_lat;
             float bx = (r->pts[2 * k + 3] - lon) * m_lon, by = (r->pts[2 * k + 2] - lat) * m_lat;
             float ex = bx - ax, ey = by - ay, len2 = ex * ex + ey * ey;
             float t = len2 > 0 ? -(ax * ex + ay * ey) / len2 : 0;
             t = t < 0 ? 0 : t > 1 ? 1 : t;
             float d = hypotf(ax + t * ex, ay + t * ey);
-            if (moving && len2 > 1) {          // đoạn lệch hướng đi > 45° (theo 2 chiều) thì coi như xa hơn
+            if (moving && len2 > 1) {
                 float seg = atan2f(ex, ey) * 180.0f / (float)M_PI;
                 float diff = fabsf(fmodf(seg - heading + 540.0f, 360.0f) - 180.0f);
                 if (diff > 90) diff = 180 - diff;
                 if (diff > 45) d += 20;
             }
-            if (d < best) {
-                best = d;
-                best_name = r->name;
-            }
+            if (d < best) { best = d; best_name = r->name; }
         }
     }
     return best_name >= 0 ? st_names[best_name] : NULL;
 }
 
-// ---------- Chỉ đường (route.bin, xem tools/map_render/route_bin.py) ----------
-extern const uint8_t route_bin_start[] asm("_binary_route_bin_start");   // tuyến mẫu cho demo SIM
+// ---------- Chỉ đường (route.bin + BLE + Âm thanh chỉ đường thông minh) ----------
+extern const uint8_t route_bin_start[] asm("_binary_route_bin_start");
 extern const uint8_t route_bin_end[] asm("_binary_route_bin_end");
 enum { K_STRAIGHT, K_SLIGHT_RIGHT, K_RIGHT, K_SHARP_RIGHT, K_UTURN, K_SHARP_LEFT, K_LEFT, K_SLIGHT_LEFT,
        K_ROUNDABOUT, K_ARRIVE, K_DEPART };
-#define OFF_ROUTE_M     40        // xa tuyến hơn mức này ...
-#define OFF_ROUTE_US    3000000   // ... liên tục chừng này thì báo lệch tuyến
-#define ARRIVE_M        30        // còn dưới chừng này theo tuyến thì đến nơi
-#define ARRIVE_MIN_US   20000000  // tuyến GPS thật mới bật chưa lâu thì chưa chốt (tuyến vòng có điểm cuối sát điểm đầu)
-#define ARRIVE_HOLD_US  10000000  // giữ ô "Đã đến nơi" chừng này rồi gỡ tuyến
-#define ROUTE_565       0x1B7F    // 0x1E6FFF dạng RGB565
-#define ROUTE_EDGE_565  0x09F3    // 0x0A3C99 dạng RGB565
+#define OFF_ROUTE_M     40
+#define OFF_ROUTE_US    3000000
+#define ARRIVE_M        30
+#define ARRIVE_MIN_US   20000000
+#define ARRIVE_HOLD_US  10000000
+#define ROUTE_565       0x1B7F
+#define ROUTE_EDGE_565  0x09F3
 
 typedef struct {
-    double mx, my;          // Mercator chuẩn hoá 0..1
+    double mx, my;
     float lat, lon;
-    float cum;              // quãng đường từ đầu tuyến tới điểm này (m)
+    float cum;
 } rpt_t;
 
 typedef struct {
-    int idx;                // điểm tuyến tại chỗ rẽ
+    int idx;
     uint8_t kind, exit;
     char name[96];
 } rstep_t;
@@ -1593,15 +1550,22 @@ static rpt_t *rt_pts;
 static int rt_n;
 static rstep_t *rt_steps;
 static int rt_nsteps;
-static int rt_seg;                         // đoạn tuyến xe đang ở
-static uint32_t rt_crc;                    // CRC32 dữ liệu tuyến đang dùng
-static bool rt_is_demo;                    // tuyến đang dùng là tuyến mẫu (nạp khi bấm SIM), không phải nhận qua BLE
-static nav_status_t nav_st;                // trạng thái dẫn đường cho BLE (task LVGL ghi, task BLE đọc)
-static float nav_route_dist = -1;          // khoảng cách từ xe tới tuyến (m), -1 = không có tuyến (ghi log)
+static int rt_seg;
+static uint32_t rt_crc;
+static bool rt_is_demo;
+static nav_status_t nav_st;
+static float nav_route_dist = -1;
 static portMUX_TYPE nav_lock = portMUX_INITIALIZER_UNLOCKED;
-static int64_t rt_t0;             // lúc tuyến bắt đầu dẫn
-static int64_t arrive_t;          // lúc chốt đến nơi, 0 = chưa
-static bool rt_finished;          // đã đến nơi và gỡ tuyến: giữ state = đã đến nơi tới khi có lệnh/tuyến mới
+static int64_t rt_t0;
+static int64_t arrive_t;
+static bool rt_finished;
+static int comp_tx0, comp_ty0;
+static lv_obj_t *turn_panel, *turn_icon, *lbl_turn_dist, *lbl_turn_name, *lbl_remain;
+static uint8_t __attribute__((aligned(4))) turn_icon_buf[LV_CANVAS_BUF_SIZE(48, 48, 32, LV_DRAW_BUF_STRIDE_ALIGN)];
+static char hud_nav_summary[128];
+static const rstep_t *chime_soon_step, *chime_now_step;
+static bool chime_off_played;
+
 static void route_ui_refresh(void);
 static void sim_stop_keep_route(void);
 
@@ -1610,21 +1574,14 @@ static void guidance_reset(void)
     rt_t0 = esp_timer_get_time();
     arrive_t = 0;
     rt_finished = false;
+    chime_soon_step = chime_now_step = NULL;
+    chime_off_played = false;
+    hud_nav_summary[0] = 0;
     taskENTER_CRITICAL(&nav_lock);
-    nav_st.state = NAV_IDLE;       // báo ngay, không để app đọc lại trạng thái đến nơi cũ
+    nav_st.state = NAV_IDLE;
     taskEXIT_CRITICAL(&nav_lock);
 }
-static int comp_tx0, comp_ty0;             // tile ở góc trên trái ảnh ghép
-static lv_obj_t *turn_panel, *turn_icon, *lbl_turn_dist, *lbl_turn_name, *lbl_remain;
-static uint8_t turn_icon_buf[LV_CANVAS_BUF_SIZE(48, 48, 32, LV_DRAW_BUF_STRIDE_ALIGN)];
 
-static float dist_m(float la1, float lo1, float la2, float lo2)
-{
-    float dy = (la2 - la1) * 111320.0f, dx = (lo2 - lo1) * 111320.0f * cosf(la1 * (float)M_PI / 180.0f);
-    return sqrtf(dx * dx + dy * dy);
-}
-
-// Đọc tuyến định dạng RTE1 (tools/map_render/route_bin.py) vào mảng mới, kiểm tra kích thước từng phần
 static bool route_parse(const uint8_t *p, size_t len, rpt_t **out_pts, int *out_n, rstep_t **out_steps, int *out_ns)
 {
     const uint8_t *end = p + len;
@@ -1668,7 +1625,6 @@ static bool route_parse(const uint8_t *p, size_t len, rpt_t **out_pts, int *out_
     return true;
 }
 
-// Gỡ tuyến đang dùng (và hành trình SIM theo nó)
 static void route_unload(void)
 {
     route_on = false;
@@ -1682,23 +1638,17 @@ static void route_unload(void)
     rt_crc = 0;
 }
 
-// Nạp tuyến mẫu nhúng trong firmware để demo SIM khi chưa có tuyến từ điện thoại
 static void route_load_demo(void)
 {
     size_t len = route_bin_end - route_bin_start;
     route_unload();
-    if (!route_parse(route_bin_start, len, &rt_pts, &rt_n, &rt_steps, &rt_nsteps)) {
-        ESP_LOGE(TAG, "route.bin sai dinh dang");
-        return;
-    }
+    if (!route_parse(route_bin_start, len, &rt_pts, &rt_n, &rt_steps, &rt_nsteps)) return;
     rt_crc = esp_rom_crc32_le(0, route_bin_start, len);
     rt_is_demo = true;
     route_on = true;
     rt_seg = 0;
-    ESP_LOGI(TAG, "Tuyen mau: %d diem, %d buoc, %.0f m", rt_n, rt_nsteps, rt_pts[rt_n - 1].cum);
 }
 
-// Tô hình tròn bán kính r vào ảnh ghép (nét vẽ "chổi" cho đường dày)
 static void comp_disc(int x, int y, int r, uint16_t c)
 {
     for (int dy = -r; dy <= r; dy++) {
@@ -1721,26 +1671,61 @@ static void comp_line(float x0, float y0, float x1, float y1, int r, uint16_t c)
     }
 }
 
-// Vẽ tuyến (viền đậm + lõi xanh) vào ảnh ghép; gọi mỗi khi ảnh ghép được ghép lại
-static void draw_route(void)
+// Vẽ lưới tọa độ kỹ thuật số vào ô tile chưa có ảnh SD (không bao giờ trống trơn trắng xóa!)
+static void comp_fill_grid_tile(uint16_t *dst, bool night)
 {
-    if (!route_on) return;
-    static const int CORE_R[] = { 2, 2, 3, 4 };          // nửa độ rộng lõi theo zoom 14..17
-    int r = CORE_R[zoom - ZOOM_MIN];
-    double scale = TILE * pow(2, zoom), ox = comp_tx0 * TILE, oy = comp_ty0 * TILE;
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i + 1 < rt_n; i++) {
-            float x0 = (float)(rt_pts[i].mx * scale - ox), y0 = (float)(rt_pts[i].my * scale - oy);
-            float x1 = (float)(rt_pts[i + 1].mx * scale - ox), y1 = (float)(rt_pts[i + 1].my * scale - oy);
-            if ((x0 < -8 && x1 < -8) || (y0 < -8 && y1 < -8) || (x0 > COMP_W + 8 && x1 > COMP_W + 8) ||
-                (y0 > COMP_H + 8 && y1 > COMP_H + 8)) continue;
-            if (pass == 0) comp_line(x0, y0, x1, y1, r + 2, ROUTE_EDGE_565);
-            else comp_line(x0, y0, x1, y1, r, ROUTE_565);
+    uint16_t bg = night ? GRID_NIGHT_BG : GRID_DAY_BG;
+    uint16_t maj = night ? GRID_NIGHT_MAJOR : GRID_DAY_MAJOR;
+    uint16_t min = night ? GRID_NIGHT_MINOR : GRID_DAY_MINOR;
+    for (int row = 0; row < TILE; row++) {
+        uint16_t *line = dst + row * COMP_W;
+        bool row_maj = (row == 0);
+        bool row_min = ((row & 63) == 0);
+        if (row_maj) {
+            for (int c = 0; c < TILE; c++) line[c] = maj;
+        } else if (row_min) {
+            for (int c = 0; c < TILE; c++) line[c] = (c == 0) ? maj : min;
+        } else {
+            for (int c = 0; c < TILE; c++) line[c] = bg;
+            line[0] = maj;
+            line[64] = min;
+            line[128] = min;
+            line[192] = min;
         }
     }
 }
 
-// Vẽ biểu tượng chỉ dẫn (trắng, 48x48) vào canvas
+static void draw_route(void)
+{
+    if (route_on) {
+        static const int CORE_R[] = { 2, 2, 3, 4 };
+        int r = CORE_R[zoom - ZOOM_MIN];
+        double scale = TILE * pow(2, zoom), ox = comp_tx0 * TILE, oy = comp_ty0 * TILE;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i + 1 < rt_n; i++) {
+                float x0 = (float)(rt_pts[i].mx * scale - ox), y0 = (float)(rt_pts[i].my * scale - oy);
+                float x1 = (float)(rt_pts[i + 1].mx * scale - ox), y1 = (float)(rt_pts[i + 1].my * scale - oy);
+                if ((x0 < -8 && x1 < -8) || (y0 < -8 && y1 < -8) || (x0 > COMP_W + 8 && x1 > COMP_W + 8) ||
+                    (y0 > COMP_H + 8 && y1 > COMP_H + 8)) continue;
+                if (pass == 0) comp_line(x0, y0, x1, y1, r + 2, ROUTE_EDGE_565);
+                else comp_line(x0, y0, x1, y1, r, ROUTE_565);
+            }
+        }
+    }
+    // Vẽ ghim điểm yêu thích nếu đang hiển thị trong vùng 3x3 tile
+    double ox = comp_tx0 * TILE, oy = comp_ty0 * TILE;
+    for (int i = 0; i < MAX_WAYPOINTS; i++) {
+        if (!waypoints[i].valid) continue;
+        double wx, wy;
+        latlon_to_px(waypoints[i].lat, waypoints[i].lon, zoom, &wx, &wy);
+        int lx = (int)lround(wx - ox), ly = (int)lround(wy - oy);
+        if (lx >= -10 && lx < COMP_W + 10 && ly >= -10 && ly < COMP_H + 10) {
+            comp_disc(lx, ly, 7, 0xFFFF);
+            comp_disc(lx, ly, 5, (i == active_wp) ? 0xF800 : 0xFD20);
+        }
+    }
+}
+
 static void draw_turn_icon(int kind)
 {
     lv_canvas_fill_bg(turn_icon, lv_color_black(), LV_OPA_TRANSP);
@@ -1756,7 +1741,7 @@ static void draw_turn_icon(int kind)
     tri.bg_color = lv_color_white();
     tri.bg_opa = LV_OPA_COVER;
 
-    float tipx, tipy, ang;                 // mũi tên: đầu nhọn tại (tipx, tipy), hướng ang (độ, 0 = lên, dương = phải)
+    float tipx, tipy, ang;
     if (kind == K_ARRIVE) {
         lv_draw_arc_dsc_t arc;
         lv_draw_arc_dsc_init(&arc);
@@ -1770,7 +1755,7 @@ static void draw_turn_icon(int kind)
         lv_canvas_finish_layer(turn_icon, &layer);
         return;
     }
-    if (kind == K_UTURN) {                  // quay đầu bên trái (giao thông bên phải)
+    if (kind == K_UTURN) {
         ln.p1.x = 32; ln.p1.y = 44; ln.p2.x = 32; ln.p2.y = 18; lv_draw_line(&layer, &ln);
         lv_draw_arc_dsc_t arc;
         lv_draw_arc_dsc_init(&arc);
@@ -1794,9 +1779,9 @@ static void draw_turn_icon(int kind)
         static const int ANG[] = { 0, 45, 90, 135, 0, -135, -90, -45 };
         ang = kind <= K_SLIGHT_LEFT ? ANG[kind] : 0;
         float a = ang * (float)M_PI / 180.0f;
-        ln.p1.x = 24; ln.p1.y = 46; ln.p2.x = 24; ln.p2.y = 26; lv_draw_line(&layer, &ln);   // thân
+        ln.p1.x = 24; ln.p1.y = 46; ln.p2.x = 24; ln.p2.y = 26; lv_draw_line(&layer, &ln);
         float ex = 24 + 12 * sinf(a), ey = 26 - 12 * cosf(a);
-        ln.p1.x = 24; ln.p1.y = 26; ln.p2.x = ex; ln.p2.y = ey; lv_draw_line(&layer, &ln);   // khúc rẽ
+        ln.p1.x = 24; ln.p1.y = 26; ln.p2.x = ex; ln.p2.y = ey; lv_draw_line(&layer, &ln);
         tipx = ex + 13 * sinf(a); tipy = ey - 13 * cosf(a);
     }
     float a = ang * (float)M_PI / 180.0f, bx = tipx - 13 * sinf(a), by = tipy + 13 * cosf(a);
@@ -1813,15 +1798,21 @@ static void fmt_dist(char *buf, int n, float m)
     else snprintf(buf, n, "%.1f km", m / 1000.0f);
 }
 
-// Cập nhật tiến trình trên tuyến và ô chỉ dẫn (2 lần/giây)
+static const char *turn_kind_vn(int kind)
+{
+    static const char *T[] = {
+        "Đi thẳng", "Chếch phải", "Rẽ phải", "Quặt phải", "Quay đầu",
+        "Quặt trái", "Rẽ trái", "Chếch trái", "Vòng xuyến", "Đến nơi", "Xuất phát"
+    };
+    return (kind >= 0 && kind <= K_DEPART) ? T[kind] : "Đi thẳng";
+}
+
 static void update_guidance(const gps_data_t *g, int64_t now)
 {
     static int64_t off_since;
     static int shown_kind = -1;
-    if (arrive_t) {            // đã chốt đến nơi: không tính lệch tuyến nữa, đi đâu cũng không báo
+    if (arrive_t) {
         if (now - arrive_t <= ARRIVE_HOLD_US) return;
-        ESP_LOGI(TAG, "Da den noi: go tuyen");
-        log_event("go tuyen sau khi den noi");
         route_unload();
         rt_finished = true;
         off_since = 0;
@@ -1836,6 +1827,7 @@ static void update_guidance(const gps_data_t *g, int64_t now)
     if (!route_on || !g->have_pos) {
         lv_obj_add_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
         nav_route_dist = -1;
+        hud_nav_summary[0] = 0;
         taskENTER_CRITICAL(&nav_lock);
         nav_st.state = rt_finished ? NAV_ARRIVED : NAV_IDLE;
         nav_st.next_step = 0xFFFF;
@@ -1846,12 +1838,13 @@ static void update_guidance(const gps_data_t *g, int64_t now)
         taskEXIT_CRITICAL(&nav_lock);
         return;
     }
-    if (sim_restart) { rt_seg = 0; sim_restart = false; }
-    // Gắn vị trí vào tuyến: tìm đoạn gần nhất từ đoạn hiện tại trở đi (không lùi lại); xa quá thì tìm cả tuyến
+    if (sim_restart) { rt_seg = 0; sim_restart = false; chime_soon_step = chime_now_step = NULL; }
+
     float best = 1e9f, best_t = 0;
     int best_i = rt_seg;
     for (int pass = 0; pass < 2 && best > OFF_ROUTE_M; pass++) {
-        int from = pass ? 0 : (rt_seg > 0 ? rt_seg - 1 : 0), to = pass ? rt_n - 1 : (rt_seg + 30 < rt_n - 1 ? rt_seg + 30 : rt_n - 1);
+        int from = pass ? 0 : (rt_seg > 0 ? rt_seg - 1 : 0);
+        int to = pass ? rt_n - 1 : (rt_seg + 30 < rt_n - 1 ? rt_seg + 30 : rt_n - 1);
         float m_lon = 111320.0f * cosf(g->lat * (float)M_PI / 180.0f);
         for (int i = from; i < to; i++) {
             float ax = (rt_pts[i].lon - g->lon) * m_lon, ay = (rt_pts[i].lat - g->lat) * 111320.0f;
@@ -1872,10 +1865,10 @@ static void update_guidance(const gps_data_t *g, int64_t now)
         if (!off_since) off_since = now;
     } else {
         off_since = 0;
+        chime_off_played = false;
     }
     bool off = off_since && now - off_since > OFF_ROUTE_US;
 
-    // Chỗ rẽ tiếp theo
     const rstep_t *next = NULL;
     for (int i = 0; i < rt_nsteps; i++) {
         if (rt_steps[i].kind == K_DEPART) continue;
@@ -1886,14 +1879,13 @@ static void update_guidance(const gps_data_t *g, int64_t now)
         arrived = true;
         arrive_t = now;
         off_since = 0;
-        ESP_LOGI(TAG, "Chot den noi: con %.0f m, cach tuyen %.0f m%s", remain, best, sim ? ", tat SIM" : "");
-        log_event("chot den noi: con %.0f m; cach tuyen %.0f m", remain, best);
+        hw_play_chime(CHIME_ARRIVED);
+        log_event("chot den noi: con %.0f m", remain);
         if (sim) sim_stop_keep_route();
     }
+
     taskENTER_CRITICAL(&nav_lock);
     uint8_t new_state = off ? NAV_OFF_ROUTE : arrived ? NAV_ARRIVED : NAV_NAVIGATING;
-    static const char *STATE_NAME[] = { "idle", "dang dan duong", "lech tuyen", "da den noi" };
-    if (new_state != nav_st.state) log_event("trang thai %s -> %s (cach tuyen %.0f m)", STATE_NAME[nav_st.state], STATE_NAME[new_state], best);
     nav_st.state = new_state;
     nav_st.next_step = next ? (uint16_t)(next - rt_steps) : 0xFFFF;
     nav_st.dist_next_m = next ? (uint32_t)fmaxf(rt_pts[next->idx].cum - prog, 0) : 0;
@@ -1902,72 +1894,70 @@ static void update_guidance(const gps_data_t *g, int64_t now)
     nav_st.lon_e7 = (int32_t)lround(g->lon * 1e7);
     nav_st.speed_cms = (uint16_t)(g->speed_mps * 100);
     taskEXIT_CRITICAL(&nav_lock);
-    lv_obj_remove_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
-    // Lệch tuyến/đã đến: chữ báo dùng cả dòng 1 (quãng còn lại không cần); bình thường: khoảng cách 80 px + quãng còn lại
+
+    if (cur_view == VIEW_MAP) lv_obj_remove_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
+
     bool special = off || arrived || !next;
     lv_obj_set_width(lbl_turn_dist, special ? 186 : 80);
     if (special) lv_obj_add_flag(lbl_remain, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(lbl_remain, LV_OBJ_FLAG_HIDDEN);
+
     char buf[48], rb[16];
     if (off) {
-        if (shown_kind != K_UTURN) ESP_LOGI(TAG, "Chi dan: lech tuyen %.0f m", best);
+        if (!chime_off_played) { chime_off_played = true; hw_play_chime(CHIME_OFF_ROUTE); }
         lv_obj_set_style_bg_color(turn_panel, lv_color_hex(theme_night ? 0x7A1A1A : 0xC62828), 0);
         lv_obj_set_style_text_font(lbl_turn_dist, &font_vn_16, 0);
         lv_label_set_text(lbl_turn_dist, "Lệch tuyến");
         fmt_dist(buf, sizeof(buf), best);
         lv_label_set_text_fmt(lbl_turn_name, "cách tuyến %s", buf);
+        snprintf(hud_nav_summary, sizeof(hud_nav_summary), "LỆCH TUYẾN (%s) - Quay lại tuyến", buf);
         if (shown_kind != K_UTURN) { draw_turn_icon(K_UTURN); shown_kind = K_UTURN; }
     } else if (arrived || !next) {
-        if (shown_kind != K_ARRIVE) ESP_LOGI(TAG, "Chi dan: da den noi");
         lv_obj_set_style_bg_color(turn_panel, lv_color_hex(theme_night ? 0x1B4D1F : 0x2E7D32), 0);
         lv_obj_set_style_text_font(lbl_turn_dist, &font_vn_16, 0);
         lv_label_set_text(lbl_turn_dist, "Đã đến nơi");
         lv_label_set_text(lbl_turn_name, rt_nsteps ? rt_steps[rt_nsteps - 1].name : "");
+        snprintf(hud_nav_summary, sizeof(hud_nav_summary), "ĐÃ ĐẾN NƠI - %s", rt_nsteps ? rt_steps[rt_nsteps - 1].name : "");
         if (shown_kind != K_ARRIVE) { draw_turn_icon(K_ARRIVE); shown_kind = K_ARRIVE; }
     } else {
         float d = rt_pts[next->idx].cum - prog;
+        // Phát âm thanh chỉ đường thông minh qua loa ES8311
+        if (d < 25.0f && chime_now_step != next) {
+            chime_now_step = next;
+            hw_play_chime(CHIME_TURN_NOW);
+        } else if (d < 120.0f && d >= 35.0f && chime_soon_step != next) {
+            chime_soon_step = next;
+            hw_play_chime(CHIME_TURN_SOON);
+        }
         lv_obj_set_style_bg_color(turn_panel, lv_color_hex(theme_night ? 0x12284F : 0x1E4FB0), 0);
+        fmt_dist(buf, sizeof(buf), d);
         if (d < 20) {
             lv_obj_set_style_text_font(lbl_turn_dist, &font_vn_16, 0);
             lv_label_set_text(lbl_turn_dist, next->kind == K_ARRIVE ? "Tới nơi" : "Rẽ ngay");
         } else {
             lv_obj_set_style_text_font(lbl_turn_dist, &lv_font_montserrat_20, 0);
-            fmt_dist(buf, sizeof(buf), d);
             lv_label_set_text(lbl_turn_dist, buf);
         }
-        if (next->kind == K_ROUNDABOUT && next->exit) lv_label_set_text_fmt(lbl_turn_name, "Lối ra %d - %s", next->exit, next->name);
-        else lv_label_set_text(lbl_turn_name, next->name[0] ? next->name : "");
+        if (next->kind == K_ROUNDABOUT && next->exit)
+            lv_label_set_text_fmt(lbl_turn_name, "Lối ra %d - %s", next->exit, next->name);
+        else
+            lv_label_set_text(lbl_turn_name, next->name[0] ? next->name : "");
+        snprintf(hud_nav_summary, sizeof(hud_nav_summary), "%s (%s) -> %s",
+                 turn_kind_vn(next->kind), buf, next->name[0] ? next->name : "phía trước");
         if (shown_kind != next->kind) { draw_turn_icon(next->kind); shown_kind = next->kind; }
-        static const rstep_t *last_next;
-        if (next != last_next) {
-            last_next = next;
-            log_event("buoc re tiep: kieu %d %s; con %.0f m", next->kind, next->name, d);
-            ESP_LOGI(TAG, "Chi dan: kieu %d, %s, con %.0f m (tong con %.0f m)", next->kind, next->name, d, remain);
-        }
     }
-    // Quãng còn lại + thời gian (theo tốc độ hiện tại, tối thiểu 20 km/h)
     float v = g->speed_mps > 5.5f ? g->speed_mps : 5.5f;
     fmt_dist(rb, sizeof(rb), remain > 0 ? remain : 0);
     lv_label_set_text_fmt(lbl_remain, "%s - %d phút", rb, (int)(remain / v / 60.0f + 0.99f));
 }
 
-static void layout_tiles(void);
-static void reload_all(void);
+// ---------- Hành trình giả lập (SIM) ----------
+#define SIM_CRUISE   (35 / 3.6f)
+#define SIM_TURN     (15 / 3.6f)
+#define SIM_ACCEL    1.5f
+#define SIM_WAIT     30
 
-// ---------- Hành trình giả lập dọc tuyến (SIM) ----------
-#define SIM_CRUISE   (35 / 3.6f)   // m/s trên đường thẳng
-#define SIM_TURN     (15 / 3.6f)   // m/s khi rẽ gấp / vòng xuyến
-#define SIM_ACCEL    1.5f          // m/s^2
-#define SIM_WAIT     30            // số điểm (10 Hz) đứng yên lúc đầu và lúc đến nơi
-
-static float bearing_deg(float la1, float lo1, float la2, float lo2)
-{
-    float dx = (lo2 - lo1) * cosf((la1 + la2) * 0.5f * (float)M_PI / 180.0f), dy = la2 - la1;
-    float b = atan2f(dx, dy) * 180.0f / (float)M_PI;
-    return b < 0 ? b + 360 : b;
-}
-
-// Đi dọc tuyến, mỗi 0.1 s ghi 1 điểm; out = NULL thì chỉ đếm số điểm
 static int sim_walk(simpt_t *out, const float *vmax)
 {
     int k = 0;
@@ -1978,9 +1968,8 @@ static int sim_walk(simpt_t *out, const float *vmax)
     float s = 0, v = 0, head = 0;
     while (i < rt_n - 1) {
         float seg = rt_pts[i + 1].cum - rt_pts[i].cum;
-        // tốc độ cho phép theo quãng tăng tốc từ đầu đoạn và quãng phanh tới cuối đoạn
         float target = fminf(SIM_CRUISE, fminf(sqrtf(vmax[i] * vmax[i] + 2 * SIM_ACCEL * s),
-                                              sqrtf(vmax[i + 1] * vmax[i + 1] + 2 * SIM_ACCEL * fmaxf(seg - s, 0))));
+                                               sqrtf(vmax[i + 1] * vmax[i + 1] + 2 * SIM_ACCEL * fmaxf(seg - s, 0))));
         v = v < target ? fminf(target, v + SIM_ACCEL / 10) : target;
         v = fmaxf(v, 0.5f);
         s += v / 10;
@@ -2001,14 +1990,12 @@ static int sim_walk(simpt_t *out, const float *vmax)
     return k;
 }
 
-// Tạo hành trình giả lập từ tuyến hiện tại (gọi trong task LVGL hoặc khi đã khoá LVGL)
 static void sim_build_from_route(void)
 {
     heap_caps_free(sim_trk);
     sim_trk = NULL;
     sim_trk_n = 0;
     if (rt_n < 2) return;
-    // Tốc độ tối đa tại mỗi điểm theo độ đổi hướng trong khoảng ±15 m (bắt được cả cua tròn, vòng xuyến)
     float *vmax = heap_caps_malloc(rt_n * sizeof(float), MALLOC_CAP_SPIRAM);
     if (!vmax) return;
     for (int i = 0; i < rt_n; i++) {
@@ -2020,12 +2007,8 @@ static void sim_build_from_route(void)
                                  bearing_deg(rt_pts[a].lat, rt_pts[a].lon, rt_pts[i].lat, rt_pts[i].lon) + 540.0f, 360.0f) - 180.0f);
         vmax[i] = turn < 20 ? SIM_CRUISE : fmaxf(SIM_TURN, SIM_CRUISE * (1 - (turn - 20) / 70));
     }
-    for (int i = 1; i < rt_n; i++) {          // giới hạn gia tốc 2 chiều
-        vmax[i] = fminf(vmax[i], sqrtf(vmax[i - 1] * vmax[i - 1] + 2 * SIM_ACCEL * (rt_pts[i].cum - rt_pts[i - 1].cum)));
-    }
-    for (int i = rt_n - 2; i >= 0; i--) {
-        vmax[i] = fminf(vmax[i], sqrtf(vmax[i + 1] * vmax[i + 1] + 2 * SIM_ACCEL * (rt_pts[i + 1].cum - rt_pts[i].cum)));
-    }
+    for (int i = 1; i < rt_n; i++) vmax[i] = fminf(vmax[i], sqrtf(vmax[i - 1] * vmax[i - 1] + 2 * SIM_ACCEL * (rt_pts[i].cum - rt_pts[i - 1].cum)));
+    for (int i = rt_n - 2; i >= 0; i--) vmax[i] = fminf(vmax[i], sqrtf(vmax[i + 1] * vmax[i + 1] + 2 * SIM_ACCEL * (rt_pts[i + 1].cum - rt_pts[i].cum)));
     int n = sim_walk(NULL, vmax);
     sim_trk = heap_caps_malloc(n * sizeof(simpt_t), MALLOC_CAP_SPIRAM);
     if (sim_trk) sim_trk_n = sim_walk(sim_trk, vmax);
@@ -2033,17 +2016,14 @@ static void sim_build_from_route(void)
     sim_t0 = esp_timer_get_time();
     sim_restart = true;
     guidance_reset();
-    ESP_LOGI(TAG, "SIM theo tuyen: %d diem (%.1f phut)", sim_trk_n, sim_trk_n / 600.0f);
 }
 
-// Lệnh thử: SIM rời tuyến, đi thẳng theo hướng hiện tại ~400 m rồi đứng chờ (để app tự tính lại đường).
-// Khi app gửi tuyến mới, SIM chạy theo tuyến mới (nav_route_received gọi sim_build_from_route).
 static void sim_go_off_route(void)
 {
     if (!sim || !sim_trk || sim_trk_n == 0) return;
     simpt_t cur = sim_trk[((esp_timer_get_time() - sim_t0) / 100000) % sim_trk_n];
     const float v = 30 / 3.6f, len = 400;
-    int moving = (int)(len / v * 10), n = moving + 10 * 60;      // đi thẳng rồi đứng chờ 60 s
+    int moving = (int)(len / v * 10), n = moving + 10 * 60;
     simpt_t *trk = heap_caps_malloc(n * sizeof(simpt_t), MALLOC_CAP_SPIRAM);
     if (!trk) return;
     float h = cur.heading * (float)M_PI / 180.0f, m_lon = 111320.0f * cosf(cur.lat * (float)M_PI / 180.0f);
@@ -2055,18 +2035,15 @@ static void sim_go_off_route(void)
     sim_trk = trk;
     sim_trk_n = n;
     sim_t0 = esp_timer_get_time();
-    ESP_LOGI(TAG, "SIM roi tuyen: di thang %.0f m huong %.0f do", len, cur.heading);
 }
 
-// ---------- Giao tiếp với BLE (gọi từ task BLE, phải khoá LVGL khi đụng tới bản đồ/tuyến) ----------
 static void route_ui_refresh(void)
 {
     lv_obj_align(lbl_status, LV_ALIGN_TOP_LEFT, 4, route_on ? 54 : 4);
     if (!route_on) lv_obj_add_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
-    reload_all();                  // ghép lại ảnh bản đồ: vẽ tuyến mới / xoá tuyến cũ
+    reload_all();
 }
 
-// Đến nơi khi đang SIM: dừng SIM nhưng giữ tuyến (kể cả tuyến mẫu) cho tới hết lúc báo đến nơi
 static void sim_stop_keep_route(void)
 {
     sim = false;
@@ -2075,11 +2052,8 @@ static void sim_stop_keep_route(void)
     sim_trk_n = 0;
 }
 
-// Bật/tắt SIM (task LVGL hoặc đã khoá LVGL). Bật: chạy dọc tuyến BLE nếu có, không thì nạp tuyến mẫu.
-// Tắt: gỡ tuyến mẫu, giữ tuyến BLE để dẫn đường bằng GPS thật.
 static void sim_set(bool on, const char *source)
 {
-    ESP_LOGI(TAG, "Yeu cau SIM %s tu %s", on ? "bat" : "tat", source);
     log_event("SIM %s tu %s", on ? "bat" : "tat", source);
     guidance_reset();
     if (on) {
@@ -2099,43 +2073,38 @@ static void sim_set(bool on, const char *source)
         if (rt_is_demo) route_unload();
         rt_seg = 0;
     }
-    ESP_LOGI(TAG, "SIM %s (%s)", sim ? "bat" : "tat", rt_n < 2 ? "khong co tuyen" : rt_is_demo ? "tuyen mau" : "tuyen BLE");
     route_ui_refresh();
 }
 
 bool nav_route_received(const uint8_t *data, size_t len, uint32_t crc)
 {
+    if (!map_img) return false;
     rpt_t *pts;
     rstep_t *steps;
     int n, ns;
-    if (!route_parse(data, len, &pts, &n, &steps, &ns)) {
-        ESP_LOGW(TAG, "Tuyen BLE sai dinh dang (%u byte)", (unsigned)len);
-        return false;
-    }
+    if (!route_parse(data, len, &pts, &n, &steps, &ns)) return false;
     lvgl_port_lock(0);
     rpt_t *old_pts = rt_pts;
     rstep_t *old_steps = rt_steps;
-    rt_pts = pts;
-    rt_n = n;
-    rt_steps = steps;
-    rt_nsteps = ns;
-    rt_seg = 0;
-    rt_crc = crc;
+    rt_pts = pts; rt_n = n;
+    rt_steps = steps; rt_nsteps = ns;
+    rt_seg = 0; rt_crc = crc;
     rt_is_demo = false;
     route_on = true;
     guidance_reset();
-    if (sim) sim_build_from_route();       // đang SIM (kể cả trên tuyến mẫu): chạy lại từ đầu tuyến mới
+    if (sim) sim_build_from_route();
     route_ui_refresh();
     lvgl_port_unlock();
     heap_caps_free(old_pts);
     heap_caps_free(old_steps);
-    ESP_LOGI(TAG, "Tuyen moi qua BLE: %d diem, %d buoc, %.0f m", n, ns, pts[n - 1].cum);
-    log_event("nhan tuyen BLE: %u byte; CRC %08lx; %d diem; %d buoc; %.0f m", (unsigned)len, (unsigned long)crc, n, ns, pts[n - 1].cum);
+    hw_play_chime(CHIME_TURN_SOON);
+    log_event("nhan tuyen BLE: %u B; %d diem; %.0f m", (unsigned)len, n, pts[n - 1].cum);
     return true;
 }
 
 void nav_control(uint8_t cmd)
 {
+    if (!map_img) return;
     log_event("lenh BLE %d", cmd);
     lvgl_port_lock(0);
     switch (cmd) {
@@ -2164,18 +2133,17 @@ void nav_get_status(nav_status_t *st)
                 (rt_n >= 2 ? NAV_FLAG_ROUTE_LOADED : 0) | (route_on ? NAV_FLAG_ROUTE_ACTIVE : 0);
     st->route_crc = rt_crc;
     if (theme_night) st->flags |= NAV_FLAG_NIGHT;
-    st->reserved = 100;
+    st->reserved = (uint8_t)hw_battery_percent();
 }
 
+// ---------- Ghép 3x3 tile bản đồ ----------
 static void layout_tiles(void)
 {
-    // Góc trên trái màn hình (khi chưa xoay) theo toạ độ thế giới; ô lưới tính từ hình vuông COVER_R quanh xe
     double left = cx - MARK_X, top = cy - MARK_Y;
     int tx0 = (int)floor((cx - COVER_R) / TILE), ty0 = (int)floor((cy - COVER_R) / TILE);
     int max_t = 1 << zoom;
     int lz = (use_lz4 ? 1 : 0) | (theme_night ? 2 : 0);
 
-    // Ô z14 ở giữa: task nạp tile đổi bộ tên đường khi ô này đổi
     double z14 = pow(2, zoom - 14) * TILE;
     int wx = (int)floor(cx / z14), wy = (int)floor(cy / z14);
     if (wx != st_want_x || wy != st_want_y) {
@@ -2186,7 +2154,6 @@ static void layout_tiles(void)
 
     comp_tx0 = tx0;
     comp_ty0 = ty0;
-    // Ảnh ghép đặt sao cho tile (tx0, ty0) ở đúng chỗ, xoay quanh vị trí xe
     int px = (int)lround(tx0 * TILE - left), py = (int)lround(ty0 * TILE - top);
     lv_obj_set_pos(map_img, px, py);
     lv_image_set_pivot(map_img, MARK_X - px, MARK_Y - py);
@@ -2207,7 +2174,7 @@ static void layout_tiles(void)
 
             if (t && t->state == T_READY) {
                 t->last_use = ++use_tick;
-                if (!key_eq(tile_key[k], key)) {        // ghép tile vào ảnh lớn
+                if (!key_eq(tile_key[k], key)) {
                     const uint16_t *src = (const uint16_t *)t->buf;
                     for (int row = 0; row < TILE; row++) memcpy(dst + row * COMP_W, src + row * TILE, TILE * 2);
                     memcpy(tile_key[k], key, sizeof(key));
@@ -2215,18 +2182,14 @@ static void layout_tiles(void)
                 }
                 continue;
             }
-            // Chưa có (hoặc ngoài vùng/không có file): tô nền xám 1 lần, xin loader nạp
             if (tile_key[k][0] != -1) {
-                for (int row = 0; row < TILE; row++) {
-                    for (int c = 0; c < TILE; c++) dst[row * COMP_W + c] = theme_night ? GREY_NIGHT_565 : GREY_565;
-                }
+                comp_fill_grid_tile(dst, theme_night);
                 tile_key[k][0] = -1;
                 changed = true;
             }
             if (inside && !t) memcpy(req[req_n++], key, sizeof(key));
         }
     }
-    // Nạp trước 1 vòng tile xung quanh
     for (int y = ty0 - 1; y <= ty0 + GRID_H; y++) {
         for (int x = tx0 - 1; x <= tx0 + GRID_W; x++) {
             if (x >= tx0 && x < tx0 + GRID_W && y >= ty0 && y < ty0 + GRID_H) continue;
@@ -2237,16 +2200,15 @@ static void layout_tiles(void)
     }
     int n = req_n;
     xSemaphoreGive(cache_mtx);
-    if (n > 0) xTaskNotifyGive(loader_handle);
+    if (n > 0 && loader_handle) xTaskNotifyGive(loader_handle);
     if (changed) {
-        draw_route();                  // tuyến vẽ đè lên tile vừa ghép (vẽ lại cả tuyến, phần cũ trùng màu)
-        lv_obj_invalidate(map_img);    // nội dung ảnh ghép đổi (cùng con trỏ dữ liệu)
+        draw_route();
+        lv_obj_invalidate(map_img);
         tiles_changed = true;
     }
     update_labels();
 }
 
-// Loader báo có tile mới: sắp xếp lại các ô (chạy trong task LVGL)
 static void on_tiles_timer(lv_timer_t *t)
 {
     if (!tiles_ready) return;
@@ -2262,17 +2224,17 @@ static void reload_all(void)
     update_status();
 }
 
-// ---------- Sự kiện ----------
+// ---------- Zoom tự động & Tương tác bản đồ ----------
 static void on_drag(lv_event_t *e)
 {
+    if (cur_view != VIEW_MAP) return;
     lv_point_t v;
     lv_indev_get_vect(lv_indev_active(), &v);
     if (v.x == 0 && v.y == 0) return;
     if (follow) {
-        follow = false;        // kéo tay: tạm dừng chạy theo GPS
+        follow = false;
         lv_obj_remove_flag(btn_follow, LV_OBJ_FLAG_HIDDEN);
     }
-    // Bản đồ đang xoay map_rot: đổi vector kéo trên màn hình về hệ toạ độ bản đồ
     float a = -map_rot * (float)M_PI / 1800.0f;
     cx -= v.x * cosf(a) - v.y * sinf(a);
     cy -= v.x * sinf(a) + v.y * cosf(a);
@@ -2288,35 +2250,28 @@ static void set_zoom(int z)
     reload_all();
 }
 
-// Zoom theo tốc độ (GPS, hoặc SIM khi đang SIM): chạy chậm thì gần hơn, trong 3 mức AUTOZOOM_Z.
-// Từ gần ra xa: vượt ngưỡng thì đổi; từ xa vào gần: thấp hơn ngưỡng AUTOZOOM_HYST_KMH mới đổi.
 #define AUTOZOOM_HYST_KMH   3.0f
-#define AUTOZOOM_HOLD_US    5000000   // mức mới phải giữ chừng này mới đổi
-#define AUTOZOOM_MANUAL_US  30000000  // bấm +/- thì thôi tự đổi chừng này
-static const int AUTOZOOM_Z[3] = { 15, 16, 17 };          // xa, vừa, gần (z14 chỉ tới được bằng nút -)
-static const float AUTOZOOM_BOUND_KMH[2] = { 45, 20 };    // ranh giới xa/vừa, vừa/gần
+#define AUTOZOOM_HOLD_US    5000000
+#define AUTOZOOM_MANUAL_US  30000000
+static const int AUTOZOOM_Z[3] = { 15, 16, 17 };
+static const float AUTOZOOM_BOUND_KMH[2] = { 45, 20 };
 static int64_t zoom_manual_t;
 
 static int autozoom_target(float kmh)
 {
     int t = -1;
     for (int i = 0; i < 3; i++) if (AUTOZOOM_Z[i] == zoom) t = i;
-    if (t < 0) return AUTOZOOM_Z[kmh > AUTOZOOM_BOUND_KMH[0] ? 0 : kmh > AUTOZOOM_BOUND_KMH[1] ? 1 : 2];   // đang ở mức chỉnh tay ngoài 3 mức
+    if (t < 0) return AUTOZOOM_Z[kmh > AUTOZOOM_BOUND_KMH[0] ? 0 : kmh > AUTOZOOM_BOUND_KMH[1] ? 1 : 2];
     while (t < 2 && kmh < AUTOZOOM_BOUND_KMH[t] - AUTOZOOM_HYST_KMH) t++;
     while (t > 0 && kmh > AUTOZOOM_BOUND_KMH[t - 1]) t--;
     return AUTOZOOM_Z[t];
 }
 
-// Tốc độ GPS có đáng tin để đổi zoom không. GPS chỉ ước tính (DR) hay sai số lớn thì giữ nguyên mức zoom.
-// Log ngày 05/11: đứng yên ở nhà mà fix 4 (GNSS+DR) báo 77-90 km/h; các chuyến chạy thật đều là fix 3.
-#define AUTOZOOM_MAX_HACC_M   30.0f
-#define AUTOZOOM_MAX_SACC_MPS 2.0f
 static bool zoom_speed_trusted(const gps_data_t *g)
 {
     if (sim) return true;
-    if (!g->fix_ok || (g->fix_type != 2 && g->fix_type != 3)) return false;   // 1 = chỉ DR, 4 = GNSS+DR
-    if (g->h_acc_m > AUTOZOOM_MAX_HACC_M) return false;
-    if (g->s_acc_mps > AUTOZOOM_MAX_SACC_MPS) return false;
+    if (!g->fix_ok || (g->fix_type != 2 && g->fix_type != 3)) return false;
+    if (g->h_acc_m > 30.0f || g->s_acc_mps > 2.0f) return false;
     return true;
 }
 
@@ -2324,43 +2279,23 @@ static void auto_zoom(float kmh, bool trusted, int64_t now)
 {
     static int pending = -1;
     static int64_t pending_t;
-    static bool was_trusted = true;
-    if (trusted != was_trusted) {
-        was_trusted = trusted;
-        ESP_LOGI(TAG, "Zoom tu dong %s", trusted ? "chay lai" : "tam giu: toc do GPS khong tin duoc");
-        log_event("zoom tu dong %s", trusted ? "chay lai" : "tam giu; GPS uoc tinh hoac sai so lon");
-    }
-    if (!trusted) { pending = -1; return; }
-    if (zoom_manual_t && now - zoom_manual_t < AUTOZOOM_MANUAL_US) { pending = -1; return; }
+    if (!trusted || (zoom_manual_t && now - zoom_manual_t < AUTOZOOM_MANUAL_US)) { pending = -1; return; }
     int want = autozoom_target(kmh);
     if (want == zoom) { pending = -1; return; }
     if (want != pending) { pending = want; pending_t = now; return; }
     if (now - pending_t < AUTOZOOM_HOLD_US) return;
-    ESP_LOGI(TAG, "Zoom tu dong: %d -> %d (%.0f km/h)", zoom, want, kmh);
-    log_event("zoom tu dong %d -> %d (%.0f km/h)", zoom, want, kmh);
     set_zoom(want);
     pending = -1;
 }
 
 static void on_zoom_in(lv_event_t *e)  { zoom_manual_t = esp_timer_get_time(); set_zoom(zoom + 1); }
 static void on_zoom_out(lv_event_t *e) { zoom_manual_t = esp_timer_get_time(); set_zoom(zoom - 1); }
+static void on_follow(lv_event_t *e)   { follow = true; lv_obj_add_flag(btn_follow, LV_OBJ_FLAG_HIDDEN); }
+static void on_toggle_mode(lv_event_t *e) { heading_up = !heading_up; lv_label_set_text(lbl_mode, heading_up ? "H" : "N"); }
 
-static void on_follow(lv_event_t *e)
-{
-    follow = true;
-    lv_obj_add_flag(btn_follow, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void on_toggle_mode(lv_event_t *e)
-{
-    heading_up = !heading_up;
-    lv_label_set_text(lbl_mode, heading_up ? "H" : "N");
-}
-
-
-// Thanh tên đường đang đi: font 16 px, không vừa thì 14 px, vẫn không vừa thì chữ chạy vòng
+// ---------- Thanh tên đường ----------
 #define STREET_W  (LCD_W - 8)
-#define STREET_H  27             // = line_height font 16 px (25, gồm dấu tiếng Việt và chân chữ) + đệm trên/dưới
+#define STREET_H  27
 static void set_street_text(const char *st)
 {
     lv_point_t sz;
@@ -2375,14 +2310,12 @@ static void set_street_text(const char *st)
     lv_label_set_text_static(lbl_street, st);
 }
 
-// Làm mượt hướng: đi theo đường ngắn nhất tới hướng đích
 static void smooth_heading(float target)
 {
     float d = fmodf(target - disp_heading + 540.0f, 360.0f) - 180.0f;
     disp_heading = fmodf(disp_heading + d * 0.25f + 360.0f, 360.0f);
 }
 
-// Đặt góc xoay bản đồ và mũi tên theo chế độ; trả về true nếu bản đồ đổi góc
 static bool apply_rotation(void)
 {
     int rot = heading_up ? ((3600 - (int)lroundf(disp_heading * 10)) % 3600) : 0;
@@ -2393,89 +2326,510 @@ static bool apply_rotation(void)
     if (map_rot >= 0) {
         int d = abs(rot - map_rot);
         if (d > 1800) d = 3600 - d;
-        if (d < ROT_STEP) return false;         // đổi ít: giữ góc cũ, đỡ vẽ lại toàn màn hình
+        if (d < ROT_STEP) return false;
     }
     map_rot = rot;
     return true;
 }
 
-// Chạy theo GPS (mỗi 33 ms): nội suy vị trí theo tốc độ/hướng tới khi có HNR-PVT mới (tối đa 0.2 s)
+// ---------- Cập nhật Trip Computer & ODO ----------
+static void trip_update(const gps_data_t *g, int64_t now)
+{
+    static int64_t last_t;
+    if (!g->have_pos) { last_t = now; return; }
+    float kmh = g->speed_mps * 3.6f;
+    if (kmh < 2.0f) kmh = 0.0f;
+    if (kmh > trip.max_kmh && kmh < 220.0f) trip.max_kmh = kmh;
+
+    if (last_t && kmh >= 3.0f) {
+        int64_t dt = now - last_t;
+        if (dt > 0 && dt < 3000000) trip.move_us += dt;
+    }
+    last_t = now;
+
+    if (trip.has_last) {
+        float d = dist_m((float)trip.last_lat, (float)trip.last_lon, (float)g->lat, (float)g->lon);
+        // Lọc nhiễu đứng yên (<2 m) và bước nhảy bất thường (>300 m)
+        if (d >= 2.0f && d < 300.0f && kmh >= 2.0f) {
+            trip.trip_m += d;
+            if (!sim) {
+                trip.odo_m += d;
+                if (trip.odo_m - trip.odo_saved_m >= 500.0) app_prefs_save_odo();
+            }
+            trip.last_lat = g->lat;
+            trip.last_lon = g->lon;
+        } else if (d >= 300.0f) {
+            trip.last_lat = g->lat;
+            trip.last_lon = g->lon;
+        }
+    } else {
+        trip.last_lat = g->lat;
+        trip.last_lon = g->lon;
+        trip.has_last = true;
+    }
+}
+
+// ---------- Cập nhật giao diện Trung tâm Điều khiển & HUD & Thanh trạng thái ----------
+static lv_obj_t *theme_btns[8];
+static int theme_btn_n;
+static lv_obj_t *theme_box, *theme_unit, *theme_attr;
+
+static void update_menu_content(const gps_data_t *g, const gps_diag_t *d)
+{
+    if (!menu_panel || lv_obj_has_flag(menu_panel, LV_OBJ_FLAG_HIDDEN)) return;
+
+    // Tab 0: Kiểm tra kết nối GPS chuyên sâu
+    if (cur_menu_tab == 0) {
+        uint32_t col = 0x0284C7;
+        const char *badge = "ĐANG DÒ 4 CHÂN GPS...";
+        switch (d->link_state) {
+        case GPS_LINK_FIXED:
+            col = 0x16A34A;
+            badge = (g->fix_type >= 3) ? "ĐÃ NỐI GPS - FIX 3D OK" : "ĐÃ NỐI GPS - FIX 2D OK";
+            break;
+        case GPS_LINK_CONNECTED:
+            col = 0x0284C7;
+            badge = "ĐÃ NỐI GPS - CHỜ KHÓA VỆ TINH";
+            break;
+        case GPS_LINK_RAW_ONLY:
+            col = 0xD97706;
+            badge = "CÓ TÍN HIỆU - ĐANG KHỚP BAUD";
+            break;
+        case GPS_LINK_PROBING:
+            col = 0x0284C7;
+            badge = "ĐANG DÒ 4 CHÂN GPS...";
+            break;
+        case GPS_LINK_DISCONNECTED:
+            col = 0xDC2626;
+            badge = "CHƯA NỐI GPS (0 BYTE)";
+            break;
+        }
+        lv_obj_set_style_bg_color(gps_badge, lv_color_hex(col), 0);
+        lv_label_set_text(gps_badge_lbl, badge);
+
+        int snr = g->cno_max > 50 ? 50 : g->cno_max;
+        lv_bar_set_value(gps_snr_bar, snr, LV_ANIM_OFF);
+        uint32_t bar_col = snr >= 32 ? 0x22C55E : snr >= 18 ? 0xF59E0B : 0xEF4444;
+        lv_obj_set_style_bg_color(gps_snr_bar, lv_color_hex(bar_col), LV_PART_INDICATOR);
+        lv_label_set_text_fmt(gps_snr_lbl, "Sóng %d dB", g->cno_max);
+
+        if (d->link_state == GPS_LINK_FIXED || d->link_state == GPS_LINK_CONNECTED) {
+            lv_label_set_text_fmt(gps_info1, "Cổng: %s IO%d%s - %d - %s (%lu câu)",
+                                  d->port_label, d->rx_pin, d->swapped ? " đảo" : "",
+                                  d->baud, d->proto, (unsigned long)d->valid_frames);
+            lv_label_set_text_fmt(gps_info2, "VT: Dùng %d / Thấy %d | Sai số %.0fm | Cao %.0fm",
+                                  g->num_sv, g->sv_view, g->h_acc_m, g->alt_m);
+            if (d->link_state == GPS_LINK_FIXED && g->have_pos) {
+                lv_label_set_text_fmt(gps_info3, "%.5f, %.5f | Giờ VN %02d:%02d",
+                                      g->lat, g->lon, (g->hour + 7) % 24, g->min);
+            } else if (g->sv_view == 0) {
+                lv_label_set_text(gps_info3, "Dây GPS tốt! Mang ăng-ten ra ngoài trời thoáng");
+            } else {
+                lv_label_set_text_fmt(gps_info3, "Đã thấy %d vệ tinh - giữ yên chờ khóa tọa độ", g->sv_view);
+            }
+        } else if (d->link_state == GPS_LINK_RAW_ONLY) {
+            lv_label_set_text_fmt(gps_info1, "IO%d có %lu B thô - đang thử %d baud",
+                                  d->rx_pin, (unsigned long)d->raw_bytes, d->baud);
+            lv_label_set_text(gps_info2, "Phát hiện tín hiệu UART, chưa khớp gói NMEA/UBX");
+            lv_label_set_text(gps_info3, "Kiểm tra dây GND chung hoặc bấm Dò lại");
+        } else if (d->link_state == GPS_LINK_PROBING) {
+            lv_label_set_text_fmt(gps_info1, "Đang dò %s IO%d%s @ %d baud (%lu B)",
+                                  d->port_label, d->rx_pin, d->swapped ? " đảo" : "",
+                                  d->baud, (unsigned long)d->raw_bytes);
+            lv_label_set_text(gps_info2, "Tự động kiểm tra 4 chân IO44, IO14, IO43, IO21");
+            lv_label_set_text(gps_info3, "Chế độ chỉ đọc RX an toàn kể cả cắm ngược dây");
+        } else {
+            lv_label_set_text(gps_info1, "0 byte trên cả 4 chân IO44, IO14, IO43, IO21");
+            lv_label_set_text(gps_info2, "Đấu dây: GPS TX -> IO44 (hoặc IO14) + GND chung");
+            lv_label_set_text(gps_info3, "Kiểm tra nguồn 5V/3.3V cấp cho module GPS");
+        }
+        lv_label_set_text(gps_btn_sim_lbl, sim ? "Tắt SIM" : "Chạy SIM");
+    }
+
+    // Tab 1: Radar & Chống trộm
+    if (cur_menu_tab == 1) {
+        bool det = hw_radar_human_detected();
+        bool armed = hw_radar_is_armed();
+        bool alrm = hw_radar_is_alarming();
+        if (alrm) {
+            lv_obj_set_style_bg_color(rad_badge, lv_color_hex(0xDC2626), 0);
+            lv_label_set_text(rad_badge_lbl, "CẢNH BÁO! ĐANG HÚ CÒI CHỐNG TRỘM");
+        } else if (det) {
+            lv_obj_set_style_bg_color(rad_badge, lv_color_hex(0xEA580C), 0);
+            lv_label_set_text(rad_badge_lbl, armed ? "PHÁT HIỆN NGƯỜI - ĐÃ KHÓA" : "RADAR IO3: PHÁT HIỆN NGƯỜI");
+        } else {
+            lv_obj_set_style_bg_color(rad_badge, lv_color_hex(armed ? 0x16A34A : 0x334155), 0);
+            lv_label_set_text(rad_badge_lbl, armed ? "ĐÃ KHÓA CHỐNG TRỘM - AN TOÀN" : "RADAR IO3: VẮNG NGƯỜI (ĐANG MỞ)");
+        }
+        lv_obj_set_style_bg_color(rad_arm_btn, lv_color_hex(armed ? 0xDC2626 : 0x16A34A), 0);
+        lv_label_set_text(rad_arm_lbl, armed ? "Tắt khóa trộm" : "Bật khóa trộm");
+        lv_obj_set_style_bg_color(rad_siren_btn, lv_color_hex(alrm ? 0xEF4444 : 0x0284C7), 0);
+        lv_label_set_text(rad_siren_lbl, alrm ? "TẮT CÒI NGAY" : "Thử còi (2.5s)");
+        lv_label_set_text_fmt(rad_tone_lbl, "Còi: %s", hw_alarm_tone_label());
+        lv_label_set_text_fmt(rad_vol_lbl, "Âm: %s", hw_alarm_vol_label());
+        lv_label_set_text_fmt(rad_dur_lbl, "Hú: %us", (unsigned)hw_alarm_get_duration_sec());
+    }
+
+    // Tab 2: Xe & Điểm ghim
+    if (cur_menu_tab == 2) {
+        bool lon = hw_light_get();
+        lv_obj_set_style_bg_color(veh_light_btn, lv_color_hex(lon ? 0xF59E0B : 0x334155), 0);
+        lv_label_set_text(veh_light_lbl, lon ? "Đèn IO2: ĐANG BẬT" : "Đèn IO2: ĐANG TẮT");
+        lv_label_set_text_fmt(veh_trip_lbl, "Chuyến: %.2f km | Max: %.0f | ODO: %.1f km",
+                              trip.trip_m / 1000.0, trip.max_kmh, trip.odo_m / 1000.0);
+        for (int i = 0; i < MAX_WAYPOINTS; i++) {
+            if (waypoints[i].valid) {
+                char dstr[24] = "--";
+                if (g->have_pos) fmt_dist(dstr, sizeof(dstr), dist_m((float)g->lat, (float)g->lon,
+                                                                     (float)waypoints[i].lat, (float)waypoints[i].lon));
+                lv_label_set_text_fmt(wp_row_lbl[i], "%s (%s)", WP_NAMES[i], dstr);
+            } else {
+                lv_label_set_text_fmt(wp_row_lbl[i], "%s (chưa ghim)", WP_NAMES[i]);
+            }
+            lv_label_set_text(wp_go_btn_lbl[i], active_wp == i ? "Hủy" : "Về");
+        }
+    }
+
+    // Tab 3: Cài đặt & Hệ thống
+    if (cur_menu_tab == 3) {
+        lv_label_set_text(cfg_theme_lbl, theme_night ? "Nền: Đêm" : "Nền: Ngày");
+        lv_label_set_text(cfg_autonight_lbl, auto_night ? "Tự đêm: BẬT" : "Tự đêm: TẮT");
+        lv_label_set_text(cfg_sound_lbl, hw_nav_sound_enabled() ? "Loa rẽ: BẬT" : "Loa rẽ: TẮT");
+        if (speed_limit_kmh) lv_label_set_text_fmt(cfg_spd_lbl, "Báo >%d", speed_limit_kmh);
+        else lv_label_set_text(cfg_spd_lbl, "Báo tốc: Tắt");
+        lv_label_set_text(cfg_led_lbl, hw_led_enabled() ? "LED: BẬT" : "LED: TẮT");
+
+        int mv = hw_battery_mv(), pct = hw_battery_percent();
+        lv_label_set_text_fmt(cfg_sys_lbl,
+                              "Novara Pro v2.0 | Pin %d%% (%d.%02dV)\n"
+                              "SD: %s (%d gói tỉnh) | Loa: %s | Cảm ứng: %s\n"
+                              "RAM: %u KB | PSRAM: %u KB | BLE: %s",
+                              pct, mv / 1000, (mv % 1000) / 10,
+                              sd_ok ? "OK" : "Không có", navmap_n,
+                              hw_audio_is_ready() ? "ES8311" : "Lỗi",
+                              hw_touch_is_ready() ? "OK" : "Lỗi",
+                              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                              ble_nav_connected() ? "Đã nối" : "Chờ");
+    }
+}
+
+static void update_hud(const gps_data_t *g, const gps_diag_t *d)
+{
+    if (cur_view != VIEW_HUD || !hud_layer) return;
+
+    float kmh = g->have_pos ? g->speed_mps * 3.6f : 0.0f;
+    if (kmh < 1.5f) kmh = 0.0f;
+    int spd = (int)lroundf(kmh);
+    bool over = (speed_limit_kmh > 0 && spd > speed_limit_kmh);
+
+    lv_arc_set_value(hud_arc, spd > 120 ? 120 : spd);
+    uint32_t arc_col = over ? 0xEF4444 : (spd >= 60 ? 0xF59E0B : (spd >= 30 ? 0x22C55E : 0x38BDF8));
+    lv_obj_set_style_arc_color(hud_arc, lv_color_hex(arc_col), LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(hud_speed_lbl, lv_color_hex(over ? 0xFF4444 : 0xFFFFFF), 0);
+
+    if (g->have_pos) lv_label_set_text_fmt(hud_speed_lbl, "%d", spd);
+    else lv_label_set_text(hud_speed_lbl, "--");
+
+    if (speed_limit_kmh) lv_label_set_text_fmt(hud_limit_lbl, over ? "QUÁ %d!" : "GH %d", speed_limit_kmh);
+    else lv_label_set_text(hud_limit_lbl, "km/h");
+
+    lv_label_set_text(hud_dir_lbl, compass_dir_vn(disp_heading));
+    lv_label_set_text_fmt(hud_deg_lbl, "%d deg", ((int)lroundf(disp_heading) % 360 + 360) % 360);
+
+    if (g->year >= 2020) {
+        lv_label_set_text_fmt(hud_time_lbl, "%02d:%02d VN", (g->hour + 7) % 24, g->min);
+    } else {
+        lv_label_set_text(hud_time_lbl, sim ? "CHẠY SIM" : "--:-- VN");
+    }
+
+    const char *gst = (d->link_state == GPS_LINK_FIXED) ? "GPS OK" :
+                      (d->link_state == GPS_LINK_CONNECTED) ? "Chờ VT" :
+                      (d->link_state == GPS_LINK_DISCONNECTED) ? "NO GPS" : "Dò GPS";
+    lv_label_set_text_fmt(hud_meta_lbl, "%s (%d/%d) | Cao %.0fm | Pin %d%%",
+                          gst, g->num_sv, g->sv_view, g->alt_m, hw_battery_percent());
+
+    float avg_kmh = (trip.move_us > 3000000) ? (float)(trip.trip_m / (trip.move_us / 1e6) * 3.6) : 0.0f;
+    lv_label_set_text_fmt(hud_trip_val, "%.2f", trip.trip_m / 1000.0);
+    lv_label_set_text_fmt(hud_max_val, "%.0f", trip.max_kmh);
+    lv_label_set_text_fmt(hud_avg_val, "%.0f", avg_kmh);
+    lv_label_set_text_fmt(hud_odo_val, "%.1f", trip.odo_m / 1000.0);
+
+    // Thanh dẫn đường trên HUD (ưu tiên tuyến BLE/SIM -> rồi tới Điểm ghim)
+    if (route_on && hud_nav_summary[0]) {
+        lv_obj_remove_flag(hud_nav_bar, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(hud_nav_bar, lv_color_hex(0x1D4ED8), 0);
+        lv_label_set_text(hud_nav_lbl, hud_nav_summary);
+    } else if (active_wp >= 0 && active_wp < MAX_WAYPOINTS && waypoints[active_wp].valid && g->have_pos) {
+        char dbuf[24];
+        float dm = dist_m((float)g->lat, (float)g->lon, (float)waypoints[active_wp].lat, (float)waypoints[active_wp].lon);
+        float brg = bearing_deg((float)g->lat, (float)g->lon, (float)waypoints[active_wp].lat, (float)waypoints[active_wp].lon);
+        fmt_dist(dbuf, sizeof(dbuf), dm);
+        lv_obj_remove_flag(hud_nav_bar, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(hud_nav_bar, lv_color_hex(0xB45309), 0);
+        lv_label_set_text_fmt(hud_nav_lbl, "Về %s: %s - Hướng %s (%d)", WP_NAMES[active_wp], dbuf,
+                              compass_dir_vn(brg), (int)lroundf(brg));
+    } else {
+        lv_obj_add_flag(hud_nav_bar, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    if (hud_light_btn_lbl) {
+        bool lon = hw_light_get();
+        lv_label_set_text(hud_light_btn_lbl, lon ? "Đèn BẬT" : "Đèn");
+        lv_obj_set_style_bg_color(hud_btn_light, lv_color_hex(lon ? 0xD97706 : 0x1E293B), 0);
+    }
+}
+
+static void update_status(void)
+{
+    sd_ok_shown = sd_ok;
+    hw_battery_poll(NULL, NULL);
+
+    taskENTER_CRITICAL(&gps_lock);
+    gps_data_t g = gps;
+    gps_diag_t d = gps_diag;
+    taskEXIT_CRITICAL(&gps_lock);
+
+    bool fix3d = g.fix_ok && (g.fix_type == 3 || g.fix_type == 4);
+    bool fix2d = g.fix_ok && g.fix_type == 2;
+    uint32_t gps_col = 0x909090;
+    if (fix3d) {
+        gps_col = 0x40E060;
+        lv_label_set_text_fmt(st_sv, "%d", g.num_sv);
+    } else if (fix2d) {
+        gps_col = 0xFFA030;
+        lv_label_set_text_fmt(st_sv, "%d", g.num_sv);
+    } else if (d.link_state == GPS_LINK_CONNECTED) {
+        gps_col = 0x38BDF8;
+        lv_label_set_text_fmt(st_sv, "0/%d", g.sv_view);
+    } else if (d.link_state == GPS_LINK_RAW_ONLY) {
+        gps_col = 0xFFA030;
+        lv_label_set_text(st_sv, "BAUD");
+    } else if (d.link_state == GPS_LINK_PROBING) {
+        gps_col = 0x38BDF8;
+        lv_label_set_text(st_sv, "DO");
+    } else {
+        gps_col = 0xFF4848;
+        lv_label_set_text(st_sv, "NO GPS");
+    }
+
+    lv_obj_set_style_text_color(st_gps, lv_color_hex(gps_col), 0);
+    lv_obj_set_style_text_color(st_sv, lv_color_hex(d.link_state == GPS_LINK_DISCONNECTED ? 0xFF6060 : 0xFFFFFF), 0);
+    if (btn_menu_quick) {
+        lv_obj_set_style_border_width(btn_menu_quick, 2, 0);
+        lv_obj_set_style_border_color(btn_menu_quick, lv_color_hex(gps_col), 0);
+    }
+
+    if (sim) lv_obj_remove_flag(st_sim, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(st_sim, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_set_style_text_color(st_ble, lv_color_hex(ble_nav_connected() ? 0x40A0FF : 0x606060), 0);
+
+    // Huy hiệu Radar chống trộm trên thanh trạng thái
+    if (hw_radar_is_alarming() || hw_radar_human_detected()) {
+        lv_obj_remove_flag(st_rad, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(st_rad, lv_color_hex(0xDC2626), 0);
+        lv_label_set_text(st_rad, "RAD!");
+    } else if (hw_radar_is_armed()) {
+        lv_obj_remove_flag(st_rad, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(st_rad, lv_color_hex(0x16A34A), 0);
+        lv_label_set_text(st_rad, "LOCK");
+    } else {
+        lv_obj_add_flag(st_rad, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    if (log_active) lv_obj_remove_flag(st_log, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(st_log, LV_OBJ_FLAG_HIDDEN);
+
+    int pct = hw_battery_percent();
+    lv_label_set_text_fmt(st_bat, "%d%%", pct);
+    lv_obj_set_style_text_color(st_bat, lv_color_hex(pct < 20 ? 0xFF5050 : 0xB0E0B0), 0);
+
+    // Thanh nhắc gọn khi chưa có gói bản đồ SD (chỉ hiện ở chế độ bản đồ khi chưa nạp được tile nào)
+    if (sd_hint_bar) {
+        if (cur_view == VIEW_MAP && (!sd_ok || (navmap_n == 0 && !any_sd_tile_loaded)) && !route_on) {
+            lv_obj_remove_flag(sd_hint_bar, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(lv_obj_get_child(sd_hint_bar, 0),
+                              !sd_ok ? "Chưa có thẻ SD - Bấm MENU -> Chạy SIM / HUD"
+                                     : "Chép /nav_map_<tỉnh> vào thẻ SD để hiện bản đồ");
+        } else {
+            lv_obj_add_flag(sd_hint_bar, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    // Dải chỉ hướng tới Điểm ghim trên màn hình Bản đồ (khi không có tuyến BLE)
+    if (wp_banner) {
+        if (cur_view == VIEW_MAP && !route_on && active_wp >= 0 && active_wp < MAX_WAYPOINTS &&
+            waypoints[active_wp].valid && (g.have_pos || sim)) {
+            double lat = g.have_pos ? g.lat : START_LAT;
+            double lon = g.have_pos ? g.lon : START_LON;
+            float dm = dist_m((float)lat, (float)lon, (float)waypoints[active_wp].lat, (float)waypoints[active_wp].lon);
+            float brg = bearing_deg((float)lat, (float)lon, (float)waypoints[active_wp].lat, (float)waypoints[active_wp].lon);
+            char dbuf[24];
+            fmt_dist(dbuf, sizeof(dbuf), dm);
+            lv_label_set_text_fmt(wp_banner_lbl, "Về %s: %s - %s (%d)", WP_NAMES[active_wp], dbuf,
+                                  compass_dir_vn(brg), (int)lroundf(brg));
+            lv_obj_remove_flag(wp_banner, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(wp_banner, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    // Điều khiển LED trạng thái RGB WS2812 trên GPIO42
+    static int led_phase;
+    led_phase++;
+    if (hw_radar_is_alarming()) {
+        hw_led_set_rgb((led_phase & 1) ? 40 : 15, (led_phase & 1) ? 0 : 15, (led_phase & 1) ? 0 : 25);
+    } else if (fix3d || sim) {
+        hw_led_set_rgb(0, 14, 4);
+    } else if (d.link_state == GPS_LINK_CONNECTED || d.link_state == GPS_LINK_RAW_ONLY) {
+        hw_led_set_rgb(20, 10, 0);
+    } else if (d.link_state == GPS_LINK_DISCONNECTED) {
+        hw_led_set_rgb((led_phase & 1) ? 24 : 0, 0, 0);
+    } else {
+        hw_led_set_rgb(0, 10, 22);
+    }
+
+    update_hud(&g, &d);
+    update_menu_content(&g, &d);
+}
+
+// ---------- Vòng lặp 30 Hz theo dõi GPS + Nút BOOT + Quá tốc độ + Tự động đêm ----------
 static void on_follow_timer(lv_timer_t *t)
 {
-    static char last_status[48];
-    static int64_t last_status_us;
+    static uint32_t last_cnt;
+    static int64_t last_status, last_street, last_log, last_over_chime;
+    static const char *shown_street;
+    int64_t now = esp_timer_get_time();
+
+    // 1. Xử lý nút BOOT vật lý (GPIO0) tiện dụng khi đeo găng tay
+    boot_btn_evt_t bevt = hw_boot_btn_poll();
+    if (bevt == BTN_EVT_SHORT) {
+        if (menu_panel && !lv_obj_has_flag(menu_panel, LV_OBJ_FLAG_HIDDEN)) {
+            menu_close();
+            set_view_mode(VIEW_MAP);
+        } else if (cur_view == VIEW_MAP) {
+            set_view_mode(VIEW_HUD);
+        } else {
+            menu_open_tab(0);
+        }
+    } else if (bevt == BTN_EVT_LONG) {
+        hw_light_set(!hw_light_get());
+        hw_play_chime(CHIME_ARMED);
+        update_status();
+    }
+
+    // 2. Lấy dữ liệu GPS (hoặc SIM)
     taskENTER_CRITICAL(&gps_lock);
     gps_data_t g = gps;
     taskEXIT_CRITICAL(&gps_lock);
+    if (sim) sim_fill(&g, now);
 
-    int64_t now = esp_timer_get_time();
-    if (sim) sim_fill(&g, now);              // SIM: bỏ qua GPS thật
-    if (now - last_status_us > 500000) {     // nhãn trạng thái + tốc độ 2 lần/giây
-        last_status_us = now;
+    // 3. Tự động chuyển Đêm/Ngày theo giờ GPS Việt Nam (18:00 - 05:30)
+    if (auto_night && !sim && g.year >= 2020) {
+        int vn_min = ((g.hour + 7) % 24) * 60 + g.min;
+        bool want_night = (vn_min >= 18 * 60 || vn_min < 5 * 60 + 30);
+        if (want_night != theme_night) {
+            theme_night = want_night;
+            xSemaphoreTake(cache_mtx, portMAX_DELAY);
+            for (int i = 0; i < CACHE_N; i++) if (cache[i].state != T_LOADING) cache[i].state = T_FREE;
+            req_n = 0;
+            xSemaphoreGive(cache_mtx);
+            theme_apply();
+            reload_all();
+        }
+    }
+
+    // 4. Cập nhật trạng thái mỗi 500 ms
+    if (now - last_status > 500000) {
+        last_status = now;
+        trip_update(&g, now);
         update_status();
-        bool fresh = g.have_pos && now - g.t_us < 2000000;
-        if (fresh && follow) auto_zoom(g.speed_mps * 3.6f, zoom_speed_trusted(&g), now);
-        char sp[16] = "--";
-        if (fresh) snprintf(sp, sizeof(sp), "%d", (int)(g.speed_mps * 3.6f + 0.5f));
-        if (strcmp(sp, last_status) != 0) {
-            strcpy(last_status, sp);
-            lv_label_set_text(lbl_speed, sp);
-        }
         update_guidance(&g, now);
-        static const char *last_street;
-        {
-            nav_status_t ns;
-            taskENTER_CRITICAL(&nav_lock);
-            ns = nav_st;
-            taskEXIT_CRITICAL(&nav_lock);
-            char line[LOG_LINE_MAX];
-            snprintf(line, sizeof(line),
-                     "P,%lld,%04d-%02d-%02dT%02d:%02d:%02dZ,%d,%d,%.1f,%.7f,%.7f,%.1f,%.0f,%d,%d,%d,%08lx,%d,%d,%.0f,%d,%lu,%lu,%d,%u,%u,%d,%d,%.1f,%s,\n",
-                     now / 1000, g.year, g.month, g.day, g.hour, g.min, g.sec, sim ? 3 : g.fix_type, g.num_sv, g.h_acc_m,
-                     g.have_pos ? g.lat : 0, g.have_pos ? g.lon : 0, g.speed_mps * 3.6f, g.heading, sim, ble_nav_connected(),
-                     route_on, (unsigned long)rt_crc, route_on ? ns.state : 0, rt_seg, nav_route_dist,
-                     ns.next_step == 0xFFFF ? -1 : ns.next_step, (unsigned long)ns.dist_next_m, (unsigned long)ns.remain_m,
-                     fps_now, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), g.sv_view, g.cno_max, g.cno_mean,
-                     last_street ? last_street : "");
-            log_put(line);
-        }
-        const char *st = fresh ? current_street(g.lat, g.lon, g.heading, g.speed_mps > HEAD_MIN_MPS) : NULL;
-        if (st != last_street) {
-            last_street = st;
-            ESP_LOGI(TAG, "Duong dang di: %s", st ? st : "-");
+    }
+
+    // 5. Cập nhật tên đường đang đi mỗi 500 ms
+    if (now - last_street > 500000) {
+        last_street = now;
+        const char *st = g.have_pos ? current_street(g.lat, g.lon, g.heading, g.speed_mps >= HEAD_MIN_MPS) : NULL;
+        if (st != shown_street) {
+            shown_street = st;
             if (st) {
                 set_street_text(st);
-                lv_obj_remove_flag(lbl_street, LV_OBJ_FLAG_HIDDEN);
+                if (cur_view == VIEW_MAP) lv_obj_remove_flag(lbl_street, LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(lbl_street, LV_OBJ_FLAG_HIDDEN);
             }
         }
     }
-    // Hướng: chỉ cập nhật khi đủ nhanh, chậm thì giữ hướng cũ
-    static float target_heading;
-    if (g.have_pos && g.speed_mps > HEAD_MIN_MPS) target_heading = g.heading;
-    smooth_heading(target_heading);
-    bool rotated = apply_rotation();
 
-    if (!follow || !g.have_pos) {
-        if (rotated) layout_tiles();
+    // 6. Ghi log chuyến đi 2 lần/giây
+    if (now - last_log > 500000) {
+        last_log = now;
+        char line[LOG_LINE_MAX], utc[24] = "", stname[40] = "";
+        if (g.year >= 2020) snprintf(utc, sizeof(utc), "%04u-%02u-%02uT%02u:%02u:%02uZ", g.year, g.month, g.day, g.hour, g.min, g.sec);
+        if (shown_street) {
+            strncpy(stname, shown_street, sizeof(stname) - 1);
+            for (char *c = stname; *c; c++) if (*c == ',' || *c == '"') *c = ';';
+        }
+        taskENTER_CRITICAL(&nav_lock);
+        nav_status_t ns = nav_st;
+        taskEXIT_CRITICAL(&nav_lock);
+        snprintf(line, sizeof(line), "P,%lld,%s,%u,%u,%.1f,%.7f,%.7f,%.1f,%.1f,%d,%d,%d,%08lx,%u,%d,%.1f,%d,%lu,%lu,%d,%u,%u,%u,%u,%.1f,%s,\n",
+                 now / 1000, utc, g.fix_type, g.num_sv, g.h_acc_m, g.have_pos ? g.lat : 0, g.have_pos ? g.lon : 0,
+                 g.have_pos ? g.speed_mps * 3.6f : 0, g.have_pos ? g.heading : 0, sim, ble_nav_connected(), route_on,
+                 (unsigned long)rt_crc, ns.state, route_on ? rt_seg : -1, nav_route_dist,
+                 ns.next_step == 0xFFFF ? -1 : ns.next_step, (unsigned long)ns.dist_next_m, (unsigned long)ns.remain_m,
+                 fps_now, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                 g.sv_view, g.cno_max, g.cno_mean, stname);
+        log_put(line);
+    }
+
+    if (!g.have_pos) return;
+
+    // 7. Hiển thị tốc độ + Cảnh báo vượt tốc độ
+    uint32_t cnt = sim ? (uint32_t)((now - sim_t0) / 100000) : hnr_count;
+    if (cnt != last_cnt) {
+        last_cnt = cnt;
+        float kmh = g.speed_mps * 3.6f;
+        if (kmh < 1.5f) kmh = 0;
+        int spd = (int)lroundf(kmh);
+        lv_label_set_text_fmt(lbl_speed, "%d", spd);
+        if (lbl_trip_mini) lv_label_set_text_fmt(lbl_trip_mini, "%.1fkm", trip.trip_m / 1000.0);
+
+        bool over = (speed_limit_kmh > 0 && spd > speed_limit_kmh);
+        lv_obj_set_style_bg_color(theme_box, over ? lv_color_hex(0xDC2626) : lv_color_black(), 0);
+        if (over && now - last_over_chime > 12000000) {
+            last_over_chime = now;
+            hw_play_chime(CHIME_OVERSPEED);
+        }
+        if (follow) auto_zoom(kmh, zoom_speed_trusted(&g), now);
+    }
+
+    if (cur_view != VIEW_MAP) return;
+
+    if (g.speed_mps >= HEAD_MIN_MPS) smooth_heading(g.heading);
+    bool rot_changed = apply_rotation();
+    if (!follow) {
+        if (rot_changed) layout_tiles();
         return;
     }
 
-    double lat = g.lat, lon = g.lon;
+    // 8. Nội suy mượt vị trí xe ở 30 Hz
     float dt = (now - g.t_us) / 1e6f;
-    if (g.speed_mps > 1.5f && dt > 0 && dt < gps_interp_s) {
-        float d = g.speed_mps * dt;
-        float h = g.heading * (float)M_PI / 180.0f;
-        lat += d * cosf(h) / 111320.0;
-        lon += d * sinf(h) / (111320.0 * cos(lat * M_PI / 180.0));
+    if (dt < 0) dt = 0;
+    if (dt > gps_interp_s) dt = gps_interp_s;
+    double lat = g.lat, lon = g.lon;
+    if (g.speed_mps >= HEAD_MIN_MPS && dt > 0) {
+        double d = g.speed_mps * dt, hr = g.heading * M_PI / 180.0;
+        lat += d * cos(hr) / 111320.0;
+        lon += d * sin(hr) / (111320.0 * cos(g.lat * M_PI / 180.0));
     }
-    double x, y;
-    latlon_to_px(lat, lon, zoom, &x, &y);
-    if (!rotated && fabs(x - cx) < 0.5 && fabs(y - cy) < 0.5) return;   // không đổi thì không vẽ lại
-    cx = x;
-    cy = y;
+    double nx, ny;
+    latlon_to_px(lat, lon, zoom, &nx, &ny);
+    if (!rot_changed && fabs(nx - cx) < 0.5 && fabs(ny - cy) < 0.5) return;
+    cx = nx; cy = ny;
     layout_tiles();
 }
 
@@ -2483,21 +2837,10 @@ static void on_refr_start(lv_event_t *e) { refr_start = esp_timer_get_time(); }
 
 static void on_refr_ready(lv_event_t *e)
 {
-    static int64_t stat_start, sec_start;
-    static int stat_frames, stat_sum_ms, stat_max_ms, stat_min_ms, sec_frames, sec_sum_ms;
+    static int sec_frames, sec_sum_ms;
+    static int64_t sec_start;
     int64_t now = esp_timer_get_time();
     int ms = (int)((now - refr_start) / 1000);
-    if (stat_frames++ == 0) { stat_start = refr_start; stat_min_ms = ms; }
-    stat_sum_ms += ms;
-    if (ms > stat_max_ms) stat_max_ms = ms;
-    if (ms < stat_min_ms) stat_min_ms = ms;
-    if (now - stat_start > 5000000) {
-        ESP_LOGI(TAG, "5s %s%s: %d frames (%.1f fps), render avg %d ms, min %d, max %d, hnr %lu, fix %d sv %d/%d cno %d/%.0f",
-                 heading_up ? "HEADING-UP" : "NORTH-UP", sim ? " SIM" : "", stat_frames,
-                 stat_frames * 1e6f / (now - stat_start), stat_sum_ms / stat_frames, stat_min_ms, stat_max_ms,
-                 (unsigned long)hnr_count, gps.fix_type, gps.num_sv, gps.sv_view, gps.cno_max, gps.cno_mean);
-        stat_frames = stat_sum_ms = stat_max_ms = 0;
-    }
     if (sec_frames++ == 0) sec_start = refr_start;
     sec_sum_ms += ms;
     if (now - sec_start > 1000000) {
@@ -2505,250 +2848,178 @@ static void on_refr_ready(lv_event_t *e)
         frame_avg_ms = sec_sum_ms / sec_frames;
         sec_frames = sec_sum_ms = 0;
     }
-
-    // Chỉ cập nhật nhãn sau khung hình có nạp tile (tránh vòng lặp vẽ lại do update_status)
     if (!tiles_changed) return;
     last_frame_ms = ms;
     tiles_changed = false;
 }
 
-// ---------- Cảm ứng điện dung FT6336G trên ES3C28P (I2C0 @ 0x38) ----------
-static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
+// ---------- Chuyển chế độ & Sự kiện Menu 4 Tab ----------
+static void set_view_mode(int view)
 {
-    data->state = LV_INDEV_STATE_RELEASED;
-    if (!touch_ready) return;
-    uint8_t reg = 0x02;
-    uint8_t buf[5] = { 0 };
-    if (i2c_master_transmit_receive(touch_dev, &reg, 1, buf, sizeof(buf), 20) != ESP_OK) return;
-    if ((buf[0] & 0x0F) == 0) return;
-    int raw_x = ((buf[1] & 0x0F) << 8) | buf[2];
-    int raw_y = ((buf[3] & 0x0F) << 8) | buf[4];
-    // FT6336G trả toạ độ dọc; màn hình ES3C28P xoay ngang (MADCTL_MV | MADCTL_BGR)
-    int x = raw_y;
-    int y = (LCD_H - 1) - raw_x;
-    if (x < 0) x = 0; else if (x >= LCD_W) x = LCD_W - 1;
-    if (y < 0) y = 0; else if (y >= LCD_H) y = LCD_H - 1;
-    data->point.x = x;
-    data->point.y = y;
-    data->state = LV_INDEV_STATE_PRESSED;
+    cur_view = view;
+    if (view == VIEW_HUD) {
+        lv_obj_remove_flag(hud_layer, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(lbl_street, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(wp_banner, LV_OBJ_FLAG_HIDDEN);
+        if (sd_hint_bar) lv_obj_add_flag(sd_hint_bar, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(hud_layer, LV_OBJ_FLAG_HIDDEN);
+        reload_all();
+    }
+    update_status();
 }
 
-static void touch_init(void)
+static void menu_select_tab(int tab)
 {
-    gpio_config_t rst = { .mode = GPIO_MODE_OUTPUT, .pin_bit_mask = 1ULL << PIN_TOUCH_RST };
-    gpio_config(&rst);
-    gpio_set_level(PIN_TOUCH_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(12));
-    gpio_set_level(PIN_TOUCH_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(220));
-
-    gpio_config_t irq = {
-        .mode = GPIO_MODE_INPUT,
-        .pin_bit_mask = 1ULL << PIN_TOUCH_INT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-    };
-    gpio_config(&irq);
-
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = PIN_I2C_SDA,
-        .scl_io_num = PIN_I2C_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .flags = { .enable_internal_pullup = true },
-    };
-    if (i2c_new_master_bus(&bus_cfg, &i2c_bus) == ESP_OK) {
-        i2c_device_config_t dev_cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = TOUCH_I2C_ADDR,
-            .scl_speed_hz = 400000,
-        };
-        if (i2c_master_bus_add_device(i2c_bus, &dev_cfg, &touch_dev) == ESP_OK &&
-            i2c_master_probe(i2c_bus, TOUCH_I2C_ADDR, 50) == ESP_OK) {
-            touch_ready = true;
-            ESP_LOGI(TAG, "Cam ung FT6336G san sang (SDA=%d SCL=%d)", PIN_I2C_SDA, PIN_I2C_SCL);
+    if (tab < 0 || tab > 3) tab = 0;
+    cur_menu_tab = tab;
+    for (int i = 0; i < 4; i++) {
+        if (i == tab) {
+            lv_obj_remove_flag(tab_pages[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(tab_btns[i], lv_color_hex(0x0284C7), 0);
         } else {
-            ESP_LOGW(TAG, "Khong tim thay FT6336G tai 0x%02X", TOUCH_I2C_ADDR);
+            lv_obj_add_flag(tab_pages[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(tab_btns[i], lv_color_hex(0x1E293B), 0);
         }
     }
-
-    lv_indev_t *indev = lv_indev_create();
-    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_read_cb(indev, touch_read_cb);
-}
-
-// ---------- Thẻ nhớ MicroSD trên ES3C28P (SDMMC SDIO 1-bit) ----------
-static sdmmc_card_t *sd_card;
-
-static void sd_bus_init(void)
-{
-    // SDMMC 1-bit được khởi tạo trực tiếp trong sd_try_mount()
-}
-
-static bool sd_try_mount(void)
-{
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-    host.max_freq_khz = SD_FREQ_KHZ;
-    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-    slot.width = 1;
-    slot.clk = PIN_SD_CLK;
-    slot.cmd = PIN_SD_CMD;
-    slot.d0  = PIN_SD_D0;
-    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
-        .format_if_mount_failed = false,
-        .max_files = 8,
-        .allocation_unit_size = 16 * 1024,
-    };
-    esp_err_t ret = esp_vfs_fat_sdmmc_mount(MOUNT_POINT, &host, &slot, &mount_cfg, &sd_card);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Mount SD SDIO 1-bit that bai: %s", esp_err_to_name(ret));
-        sd_card = NULL;
-        return false;
-    }
-    ESP_LOGI(TAG, "Mount SD SDIO 1-bit OK (CLK=%d CMD=%d D0=%d)", PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0);
-    return true;
-}
-
-static void sd_unmount(void)
-{
-    if (!sd_card) return;
-    esp_vfs_fat_sdcard_unmount(MOUNT_POINT, sd_card);
-    sd_card = NULL;
-}
-
-// ---------- Màn hình ILI9341V 2.8" trên ES3C28P ----------
-static lv_display_t *display_init(void)
-{
-    gpio_config_t bl = { .mode = GPIO_MODE_OUTPUT, .pin_bit_mask = 1ULL << PIN_BL };
-    ESP_ERROR_CHECK(gpio_config(&bl));
-    gpio_set_level(PIN_BL, 0);
-
-    spi_bus_config_t bus = {
-        .sclk_io_num = PIN_SCK,
-        .mosi_io_num = PIN_MOSI,
-        .miso_io_num = PIN_MISO,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-        .max_transfer_sz = LCD_W * 60 * sizeof(uint16_t),
-    };
-    ESP_ERROR_CHECK(spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO));
-
-    esp_lcd_panel_io_handle_t io;
-    esp_lcd_panel_io_spi_config_t io_cfg = {
-        .dc_gpio_num = PIN_DC,
-        .cs_gpio_num = PIN_CS,
-        .pclk_hz = LCD_PCLK_HZ,
-        .lcd_cmd_bits = 8,
-        .lcd_param_bits = 8,
-        .spi_mode = 0,
-        .trans_queue_depth = 10,
-    };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_HOST, &io_cfg, &io));
-
-    esp_lcd_panel_handle_t panel;
-    esp_lcd_panel_dev_config_t panel_cfg = {
-        .reset_gpio_num = PIN_RST,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
-        .bits_per_pixel = 16,
-    };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_ili9341(io, &panel_cfg, &panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, false, false));
-    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
-
-    const lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
-    ESP_ERROR_CHECK(lvgl_port_init(&lvgl_cfg));
-
-    const lvgl_port_display_cfg_t disp_cfg = {
-        .io_handle = io,
-        .panel_handle = panel,
-        .buffer_size = LCD_W * 60,
-        .double_buffer = true,
-        .hres = LCD_W,
-        .vres = LCD_H,
-        .color_format = LV_COLOR_FORMAT_RGB565,
-        .rotation = { .swap_xy = true, .mirror_x = false, .mirror_y = false },
-        .flags = { .buff_dma = true, .swap_bytes = true },
-    };
-    lv_display_t *disp = lvgl_port_add_disp(&disp_cfg);
-    // Bật đèn nền DC 100% (không dùng PWM để tránh nhiễu RF làm yếu sóng GPS)
-    gpio_set_level(PIN_BL, 1);
-    return disp;
-}
-
-static lv_obj_t *theme_btns[8];
-static int theme_btn_n;
-static lv_obj_t *theme_box, *theme_unit, *theme_attr;
-
-static void on_open_gps_panel(lv_event_t *e)
-{
-    if (!gps_panel) return;
-    if (lv_obj_has_flag(gps_panel, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_remove_flag(gps_panel, LV_OBJ_FLAG_HIDDEN);
-        update_status();
-    } else {
-        lv_obj_add_flag(gps_panel, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
-static void on_close_gps_panel(lv_event_t *e)
-{
-    if (gps_panel) lv_obj_add_flag(gps_panel, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void on_gps_rescan(lv_event_t *e)
-{
-    gps_request_rescan();
     update_status();
 }
 
-static void on_toggle_sim_btn(lv_event_t *e)
+static void menu_open_tab(int tab)
 {
-    sim_set(!sim, "nut SIM");
+    if (!menu_panel) return;
+    lv_obj_remove_flag(menu_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(menu_panel);
+    menu_select_tab(tab);
+}
+
+static void menu_close(void)
+{
+    if (menu_panel) lv_obj_add_flag(menu_panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void on_open_gps_tab(lv_event_t *e)  { menu_open_tab(0); }
+static void on_open_menu_btn(lv_event_t *e)
+{
+    if (menu_panel && !lv_obj_has_flag(menu_panel, LV_OBJ_FLAG_HIDDEN)) menu_close();
+    else menu_open_tab(cur_menu_tab);
+}
+static void on_close_menu_btn(lv_event_t *e) { menu_close(); }
+static void on_tab_click(lv_event_t *e) { menu_select_tab((int)(intptr_t)lv_event_get_user_data(e)); }
+static void on_switch_hud(lv_event_t *e) { menu_close(); set_view_mode(VIEW_HUD); }
+static void on_switch_map(lv_event_t *e) { menu_close(); set_view_mode(VIEW_MAP); }
+
+static void on_gps_rescan(lv_event_t *e) { gps_request_rescan(); update_status(); }
+static void on_toggle_sim(lv_event_t *e) { sim_set(!sim, "nut SIM"); update_status(); }
+static void on_toggle_light(lv_event_t *e) { hw_light_set(!hw_light_get()); update_status(); }
+static void on_radar_arm(lv_event_t *e) { hw_radar_set_armed(!hw_radar_is_armed()); update_status(); }
+static void on_radar_siren(lv_event_t *e)
+{
+    if (hw_radar_is_alarming()) hw_radar_silence();
+    else hw_radar_test_siren(2500);
+    update_status();
+}
+static void on_rad_tone(lv_event_t *e) { hw_alarm_cycle_tone(); update_status(); }
+static void on_rad_vol(lv_event_t *e)  { hw_alarm_cycle_vol(); update_status(); }
+static void on_rad_dur(lv_event_t *e)  { hw_alarm_cycle_duration(); update_status(); }
+
+static void on_reset_trip(lv_event_t *e)
+{
+    trip.trip_m = 0;
+    trip.max_kmh = 0;
+    trip.move_us = 0;
+    hw_play_chime(CHIME_ARMED);
     update_status();
 }
 
-static void on_toggle_light_btn(lv_event_t *e)
+static void on_reset_odo(lv_event_t *e)
 {
-    light_on = !light_on;
-    gpio_set_level(PIN_LIGHT_RELAY, light_on ? 0 : 1);   // Active LOW
-    ESP_LOGI(TAG, "Den IO2: %s", light_on ? "BAT" : "TAT");
+    trip.odo_m = 0;
+    app_prefs_save_odo();
     update_status();
 }
 
-static void on_toggle_theme_btn(lv_event_t *e)
+static void save_current_waypoint(int idx)
 {
-    // Đang ở trong callback LVGL (đã giữ khóa LVGL), tránh gọi nav_set_theme gây khóa lồng
+    if (idx < 0 || idx >= MAX_WAYPOINTS) return;
+    taskENTER_CRITICAL(&gps_lock);
+    gps_data_t g = gps;
+    taskEXIT_CRITICAL(&gps_lock);
+    double lat, lon;
+    if (g.have_pos) { lat = g.lat; lon = g.lon; }
+    else px_to_latlon(cx, cy, zoom, &lat, &lon);
+    waypoints[idx].valid = true;
+    waypoints[idx].lat = lat;
+    waypoints[idx].lon = lon;
+    app_prefs_save_wp(idx);
+    hw_play_chime(CHIME_TURN_SOON);
+    reload_all();
+}
+
+static void on_wp_save(lv_event_t *e) { save_current_waypoint((int)(intptr_t)lv_event_get_user_data(e)); }
+static void on_wp_quick_pin(lv_event_t *e) { save_current_waypoint(1); /* Ghim nhanh Bãi xe */ }
+
+static void on_wp_go(lv_event_t *e)
+{
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= MAX_WAYPOINTS || !waypoints[idx].valid) return;
+    active_wp = (active_wp == idx) ? -1 : idx;
+    reload_all();
+}
+
+static void on_cfg_theme(lv_event_t *e)
+{
     theme_night = !theme_night;
     xSemaphoreTake(cache_mtx, portMAX_DELAY);
-    for (int i = 0; i < CACHE_N; i++) {
-        if (cache[i].state != T_LOADING) cache[i].state = T_FREE;
-    }
+    for (int i = 0; i < CACHE_N; i++) if (cache[i].state != T_LOADING) cache[i].state = T_FREE;
     req_n = 0;
     xSemaphoreGive(cache_mtx);
-    extern void theme_apply(void);
     theme_apply();
     reload_all();
-    nvs_handle_t h;
-    if (nvs_open("nav", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "night", theme_night);
-        nvs_commit(h);
-        nvs_close(h);
-    }
+    app_prefs_save_cfg();
 }
 
-static lv_obj_t *make_panel_btn(lv_obj_t *parent, const char *text, uint32_t bg_hex, lv_event_cb_t cb, lv_obj_t **out_lbl)
+static void on_cfg_autonight(lv_event_t *e) { auto_night = !auto_night; app_prefs_save_cfg(); update_status(); }
+static void on_cfg_sound(lv_event_t *e)     { hw_nav_sound_set(!hw_nav_sound_enabled()); update_status(); }
+static void on_cfg_led(lv_event_t *e)       { hw_led_set_enabled(!hw_led_enabled()); update_status(); }
+
+static void on_cfg_speed_limit(lv_event_t *e)
+{
+    const size_t n = sizeof(SPEED_LIMIT_OPTS) / sizeof(SPEED_LIMIT_OPTS[0]);
+    size_t idx = 0;
+    for (size_t i = 0; i < n; i++) if (SPEED_LIMIT_OPTS[i] == speed_limit_kmh) { idx = i; break; }
+    speed_limit_kmh = SPEED_LIMIT_OPTS[(idx + 1) % n];
+    app_prefs_save_cfg();
+    update_status();
+}
+
+// ---------- Trợ giúp tạo nút LVGL gọn ----------
+static lv_obj_t *make_map_btn(lv_obj_t *parent, const char *text, int x, int y, lv_event_cb_t cb)
 {
     lv_obj_t *b = lv_button_create(parent);
-    lv_obj_set_size(b, 53, 30);
-    lv_obj_set_style_bg_color(b, lv_color_hex(bg_hex), 0);
-    lv_obj_set_style_radius(b, 6, 0);
-    lv_obj_set_style_pad_all(b, 2, 0);
+    lv_obj_set_size(b, 42, 34);
+    lv_obj_align(b, LV_ALIGN_TOP_RIGHT, x, y);
+    lv_obj_set_style_radius(b, 7, 0);
+    lv_obj_set_style_pad_all(b, 0, 0);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_center(l);
+    if (theme_btn_n < (int)(sizeof(theme_btns) / sizeof(theme_btns[0]))) theme_btns[theme_btn_n++] = b;
+    return b;
+}
+
+static lv_obj_t *make_action_btn(lv_obj_t *parent, const char *text, int w, int h, uint32_t bg,
+                                 lv_event_cb_t cb, void *ud, lv_obj_t **out_lbl)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+    lv_obj_set_style_radius(b, 7, 0);
+    lv_obj_set_style_pad_all(b, 2, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
     lv_obj_t *l = lv_label_create(b);
     lv_obj_set_style_text_font(l, &font_vn_12, 0);
     lv_obj_set_style_text_color(l, lv_color_white(), 0);
@@ -2758,28 +3029,107 @@ static lv_obj_t *make_panel_btn(lv_obj_t *parent, const char *text, uint32_t bg_
     return b;
 }
 
-static lv_obj_t *make_button(lv_obj_t *parent, const char *text, int x, int y, lv_event_cb_t cb)
+static lv_obj_t *make_hud_stat_card(lv_obj_t *parent, const char *title, lv_obj_t **out_val)
 {
-    lv_obj_t *b = lv_button_create(parent);
-    lv_obj_set_size(b, 40, 38);
-    lv_obj_align(b, LV_ALIGN_TOP_RIGHT, x, y);
-    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *l = lv_label_create(b);
-    lv_label_set_text(l, text);
-    lv_obj_center(l);
-    if (theme_btn_n < (int)(sizeof(theme_btns) / sizeof(theme_btns[0]))) {
-        theme_btns[theme_btn_n++] = b;
-    }
-    return b;
+    lv_obj_t *c = lv_obj_create(parent);
+    lv_obj_set_size(c, 74, 42);
+    lv_obj_set_style_bg_color(c, lv_color_hex(0x111C2D), 0);
+    lv_obj_set_style_border_color(c, lv_color_hex(0x1E3A5F), 0);
+    lv_obj_set_style_border_width(c, 1, 0);
+    lv_obj_set_style_radius(c, 7, 0);
+    lv_obj_set_style_pad_all(c, 2, 0);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *tl = lv_label_create(c);
+    lv_obj_set_style_text_font(tl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(tl, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_text(tl, title);
+    lv_obj_align(tl, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_t *vl = lv_label_create(c);
+    lv_obj_set_style_text_font(vl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(vl, lv_color_hex(0x38BDF8), 0);
+    lv_label_set_text(vl, "0");
+    lv_obj_align(vl, LV_ALIGN_BOTTOM_MID, 0, 0);
+    if (out_val) *out_val = vl;
+    return c;
 }
 
+// ---------- Màn hình Splash khởi động thương hiệu Trần Tiên ----------
+static void splash_create(lv_display_t *disp)
+{
+    splash_scr = lv_obj_create(lv_screen_active());
+    lv_obj_set_size(splash_scr, LCD_W, LCD_H);
+    lv_obj_set_pos(splash_scr, 0, 0);
+    lv_obj_set_style_bg_color(splash_scr, lv_color_hex(0x0B1120), 0);
+    lv_obj_set_style_border_width(splash_scr, 0, 0);
+    lv_obj_set_style_radius(splash_scr, 0, 0);
+    lv_obj_remove_flag(splash_scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    // Khung viền ánh sáng xanh công nghệ
+    lv_obj_t *card = lv_obj_create(splash_scr);
+    lv_obj_set_size(card, 290, 148);
+    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x111C2D), 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_radius(card, 14, 0);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *badge = lv_label_create(card);
+    lv_obj_set_style_text_font(badge, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(badge, lv_color_hex(0x38BDF8), 0);
+    lv_label_set_text(badge, "ES3C28P  |  ESP32-S3 N16R8");
+    lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 8);
+
+    lv_obj_t *brand = lv_label_create(card);
+    lv_obj_set_style_text_font(brand, &font_vn_16, 0);
+    lv_obj_set_style_text_color(brand, lv_color_white(), 0);
+    lv_label_set_text(brand, "NOVARA TRẦN TIÊN PRO");
+    lv_obj_align(brand, LV_ALIGN_CENTER, 0, -4);
+
+    lv_obj_t *sub = lv_label_create(card);
+    lv_obj_set_width(sub, 272);
+    lv_label_set_long_mode(sub, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(sub, &font_vn_12, 0);
+    lv_obj_set_style_text_color(sub, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_text(sub, "Bản đồ xoay - HUD tốc độ - Loa chỉ đường - Radar");
+    lv_obj_align(sub, LV_ALIGN_BOTTOM_MID, 0, -10);
+
+    splash_bar = lv_bar_create(splash_scr);
+    lv_obj_set_size(splash_bar, 270, 10);
+    lv_obj_align(splash_bar, LV_ALIGN_BOTTOM_MID, 0, -44);
+    lv_bar_set_range(splash_bar, 0, 100);
+    lv_bar_set_value(splash_bar, 15, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(splash_bar, lv_color_hex(0x1E293B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(splash_bar, lv_color_hex(0x22C55E), LV_PART_INDICATOR);
+
+    splash_status = lv_label_create(splash_scr);
+    lv_obj_set_style_text_font(splash_status, &font_vn_12, 0);
+    lv_obj_set_style_text_color(splash_status, lv_color_hex(0xCBD5E1), 0);
+    lv_label_set_text(splash_status, "Màn hình ILI9341V OK - Đang khởi động...");
+    lv_obj_align(splash_status, LV_ALIGN_BOTTOM_MID, 0, -14);
+
+    lv_refr_now(disp);
+}
+
+static void splash_step(lv_display_t *disp, int pct, const char *msg)
+{
+    lvgl_port_lock(0);
+    if (splash_bar) lv_bar_set_value(splash_bar, pct, LV_ANIM_OFF);
+    if (splash_status) lv_label_set_text(splash_status, msg);
+    lv_refr_now(disp);
+    lvgl_port_unlock();
+}
+
+// ---------- Xây dựng toàn bộ UI Novara Trần Tiên PRO ----------
 static void ui_create(lv_display_t *disp)
 {
     lv_obj_t *scr = lv_screen_active();
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0xE0E0E0), 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x10161D), 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(scr, on_drag, LV_EVENT_PRESSING, NULL);
 
+    // 1. Ảnh ghép bản đồ 3x3 tile trong PSRAM
     comp_buf = heap_caps_malloc(COMP_W * COMP_H * 2, MALLOC_CAP_SPIRAM);
     ESP_ERROR_CHECK(comp_buf ? ESP_OK : ESP_ERR_NO_MEM);
     comp_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -2792,10 +3142,10 @@ static void ui_create(lv_display_t *disp)
     map_img = lv_image_create(scr);
     lv_image_set_src(map_img, &comp_dsc);
     lv_image_set_antialias(map_img, MAP_ANTIALIAS);
-    lv_obj_remove_flag(map_img, LV_OBJ_FLAG_CLICKABLE);     // để kéo được trên bản đồ
+    lv_obj_remove_flag(map_img, LV_OBJ_FLAG_CLICKABLE);
     for (int k = 0; k < NSLOT; k++) tile_key[k][0] = -2;
 
-    // Nhãn tên đường (nằm trên bản đồ, dưới các nút): chữ đậm trên nền trắng mờ để dễ đọc
+    // 2. Hồ nhãn tên đường đứng thẳng
     for (int k = 0; k < MAX_LABELS; k++) {
         lv_obj_t *o = lv_label_create(scr);
         lv_obj_set_style_text_font(o, &font_vn_14, 0);
@@ -2812,23 +3162,23 @@ static void ui_create(lv_display_t *disp)
     }
     lv_timer_create(on_tiles_timer, 20, NULL);
 
-    // Mũi tên xanh lá viền trắng = vị trí và hướng xe, vẽ 1 lần vào canvas nhỏ
-    static uint8_t arrow_buf[LV_CANVAS_BUF_SIZE(28, 28, 32, LV_DRAW_BUF_STRIDE_ALIGN)];
+    // 3. Mũi tên vị trí xe (aligned 4 byte)
+    static uint8_t __attribute__((aligned(4))) arrow_buf[LV_CANVAS_BUF_SIZE(28, 28, 32, LV_DRAW_BUF_STRIDE_ALIGN)];
     arrow = lv_canvas_create(scr);
     lv_canvas_set_buffer(arrow, arrow_buf, 28, 28, LV_COLOR_FORMAT_ARGB8888);
     lv_canvas_fill_bg(arrow, lv_color_black(), LV_OPA_TRANSP);
     lv_layer_t layer;
     lv_canvas_init_layer(arrow, &layer);
     static const int ARROW[2][4][2] = {
-        { {14, 0}, {27, 27}, {14, 20}, {1, 27} },    // viền trắng
-        { {14, 4}, {24, 24}, {14, 18}, {4, 24} },    // thân xanh lá
+        { {14, 0}, {27, 27}, {14, 20}, {1, 27} },
+        { {14, 4}, {24, 24}, {14, 18}, {4, 24} },
     };
     for (int a = 0; a < 2; a++) {
         lv_draw_triangle_dsc_t tri;
         lv_draw_triangle_dsc_init(&tri);
-        tri.bg_color = a ? lv_color_hex(0x1DB954) : lv_color_white();   // xanh lá, khác màu tuyến đường
+        tri.bg_color = a ? lv_color_hex(0x1DB954) : lv_color_white();
         tri.bg_opa = LV_OPA_COVER;
-        for (int h = 0; h < 2; h++) {     // mũi tên lõm = 2 tam giác ghép tại trục giữa
+        for (int h = 0; h < 2; h++) {
             int q = h ? 3 : 1;
             tri.p[0].x = ARROW[a][0][0]; tri.p[0].y = ARROW[a][0][1];
             tri.p[1].x = ARROW[a][q][0]; tri.p[1].y = ARROW[a][q][1];
@@ -2842,48 +3192,68 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_style_transform_pivot_x(arrow, 14, 0);
     lv_obj_set_style_transform_pivot_y(arrow, 14, 0);
 
-    make_button(scr, "+", -6, 6, on_zoom_in);
-    make_button(scr, "-", -6, 48, on_zoom_out);
-    lv_obj_t *b = make_button(scr, "H", -6, 90, on_toggle_mode);      // H = heading-up, N = north-up
-    lbl_mode = lv_obj_get_child(b, 0);
-    btn_gps_check = make_button(scr, "GPS", -6, 132, on_open_gps_panel);
-    lv_obj_set_style_text_font(lv_obj_get_child(btn_gps_check, 0), &lv_font_montserrat_12, 0);
-    btn_follow = make_button(scr, LV_SYMBOL_GPS, -54, 6, on_follow);
-    lv_obj_add_flag(btn_follow, LV_OBJ_FLAG_HIDDEN);   // chỉ hiện khi đã kéo bản đồ đi chỗ khác
+    // 4. Hàng nút bên phải gọn đẹp (dễ chạm 42x34)
+    make_map_btn(scr, "+", -4, 4, on_zoom_in);
+    make_map_btn(scr, "-", -4, 42, on_zoom_out);
+    lv_obj_t *bm = make_map_btn(scr, "H", -4, 80, on_toggle_mode);
+    lbl_mode = lv_obj_get_child(bm, 0);
+    btn_hud_quick = make_map_btn(scr, "HUD", -4, 118, on_switch_hud);
+    lv_obj_set_style_text_font(lv_obj_get_child(btn_hud_quick, 0), &lv_font_montserrat_12, 0);
+    btn_menu_quick = make_map_btn(scr, "MENU", -4, 156, on_open_menu_btn);
+    lv_obj_set_style_text_font(lv_obj_get_child(btn_menu_quick, 0), &lv_font_montserrat_12, 0);
+    btn_follow = make_map_btn(scr, LV_SYMBOL_GPS, -50, 4, on_follow);
+    lv_obj_add_flag(btn_follow, LV_OBJ_FLAG_HIDDEN);
 
-    // Tốc độ (km/h) chữ lớn ở góc dưới trái
+    // 5. Ô tốc độ lớn + quãng đường chuyến mini góc dưới trái (chạm vào để mở HUD)
     lv_obj_t *box = lv_obj_create(scr);
     theme_box = box;
     lv_obj_set_size(box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(box, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(box, LV_OPA_60, 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_70, 0);
     lv_obj_set_style_border_width(box, 0, 0);
+    lv_obj_set_style_radius(box, 8, 0);
     lv_obj_set_style_pad_ver(box, 2, 0);
-    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_pad_hor(box, 6, 0);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(box, on_switch_hud, LV_EVENT_CLICKED, NULL);
     lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_align(box, LV_ALIGN_BOTTOM_LEFT, 4, -(STREET_H + 4));   // ngay trên dải tên đường, cách 4 px
-    lv_obj_set_style_pad_hor(box, 6, 0);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_align(box, LV_ALIGN_BOTTOM_LEFT, 4, -(STREET_H + 4));
+
     lbl_speed = lv_label_create(box);
     lv_obj_set_style_text_font(lbl_speed, &lv_font_montserrat_38, 0);
     lv_obj_set_style_text_color(lbl_speed, lv_color_white(), 0);
     lv_label_set_text(lbl_speed, "--");
-    lv_obj_t *unit = lv_label_create(box);              // đơn vị nhỏ, mờ, góc trên phải con số
+
+    lv_obj_t *s_col = lv_obj_create(box);
+    lv_obj_set_size(s_col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(s_col, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_col, 0, 0);
+    lv_obj_set_style_pad_all(s_col, 0, 0);
+    lv_obj_set_style_pad_left(s_col, 3, 0);
+    lv_obj_set_flex_flow(s_col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_remove_flag(s_col, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *unit = lv_label_create(s_col);
     lv_obj_set_style_text_font(unit, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(unit, lv_color_hex(0xA0A0A0), 0);
     theme_unit = unit;
-    lv_obj_set_style_pad_top(unit, 6, 0);
-    lv_obj_set_style_pad_left(unit, 2, 0);
     lv_label_set_text(unit, "km/h");
 
-    // Hộp trạng thái gọn (bấm vào để mở Kiểm tra GPS): [GPS] trạng thái  [SIM]  [BLE]  [SD]  [Pin]  fps
+    lbl_trip_mini = lv_label_create(s_col);
+    lv_obj_set_style_text_font(lbl_trip_mini, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(lbl_trip_mini, lv_color_hex(0x38BDF8), 0);
+    lv_label_set_text(lbl_trip_mini, "0.0km");
+
+    // 6. Thanh trạng thái gọn góc trên trái (bấm mở ngay Kiểm tra GPS)
     lbl_status = lv_obj_create(scr);
     lv_obj_set_size(lbl_status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(lbl_status, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(lbl_status, LV_OPA_60, 0);
+    lv_obj_set_style_bg_opa(lbl_status, LV_OPA_70, 0);
     lv_obj_set_style_border_width(lbl_status, 0, 0);
-    lv_obj_set_style_radius(lbl_status, 4, 0);
+    lv_obj_set_style_radius(lbl_status, 5, 0);
     lv_obj_set_style_pad_hor(lbl_status, 5, 0);
     lv_obj_set_style_pad_ver(lbl_status, 2, 0);
     lv_obj_set_style_pad_column(lbl_status, 4, 0);
@@ -2891,13 +3261,15 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_flex_flow(lbl_status, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(lbl_status, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_flag(lbl_status, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(lbl_status, on_open_gps_panel, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(lbl_status, on_open_gps_tab, LV_EVENT_CLICKED, NULL);
     lv_obj_remove_flag(lbl_status, LV_OBJ_FLAG_SCROLLABLE);
+
     st_gps = lv_label_create(lbl_status);
     lv_label_set_text(st_gps, LV_SYMBOL_GPS);
     st_sv = lv_label_create(lbl_status);
     lv_obj_set_style_text_font(st_sv, &lv_font_montserrat_12, 0);
     lv_label_set_text(st_sv, "DO");
+
     st_sim = lv_label_create(lbl_status);
     lv_label_set_text(st_sim, "SIM");
     lv_obj_set_style_text_font(st_sim, &lv_font_montserrat_12, 0);
@@ -2905,8 +3277,19 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_style_bg_color(st_sim, lv_color_hex(0xD32020), 0);
     lv_obj_set_style_bg_opa(st_sim, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(st_sim, 3, 0);
-    lv_obj_set_style_pad_hor(st_sim, 4, 0);
+    lv_obj_set_style_pad_hor(st_sim, 3, 0);
     lv_obj_add_flag(st_sim, LV_OBJ_FLAG_HIDDEN);
+
+    st_rad = lv_label_create(lbl_status);
+    lv_label_set_text(st_rad, "LOCK");
+    lv_obj_set_style_text_font(st_rad, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(st_rad, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(st_rad, lv_color_hex(0x16A34A), 0);
+    lv_obj_set_style_bg_opa(st_rad, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(st_rad, 3, 0);
+    lv_obj_set_style_pad_hor(st_rad, 3, 0);
+    lv_obj_add_flag(st_rad, LV_OBJ_FLAG_HIDDEN);
+
     st_ble = lv_label_create(lbl_status);
     lv_label_set_text(st_ble, LV_SYMBOL_BLUETOOTH);
     st_log = lv_label_create(lbl_status);
@@ -2916,13 +3299,45 @@ static void ui_create(lv_display_t *disp)
     st_bat = lv_label_create(lbl_status);
     lv_obj_set_style_text_font(st_bat, &lv_font_montserrat_12, 0);
     lv_label_set_text(st_bat, "100%");
-    st_fps = lv_label_create(lbl_status);
-    lv_obj_set_style_text_font(st_fps, &lv_font_montserrat_12, 0);
-    lv_label_set_text(st_fps, "");
-    lv_obj_align(lbl_status, LV_ALIGN_TOP_LEFT, 4, route_on ? 54 : 4);   // có tuyến: nằm dưới ô chỉ dẫn
+    lv_obj_align(lbl_status, LV_ALIGN_TOP_LEFT, 4, 4);
 
-    // Ô chỉ dẫn rẽ 240x46: mũi tên | dòng 1: khoảng cách tới chỗ rẽ (trái) + quãng còn lại, thời gian (phải, cố định)
-    //                          | dòng 2: tên đường sẽ rẽ vào
+    // Dải nhắc SD nhẹ (chỉ hiện khi chưa có gói bản đồ)
+    sd_hint_bar = lv_obj_create(scr);
+    lv_obj_set_size(sd_hint_bar, 258, 22);
+    lv_obj_align(sd_hint_bar, LV_ALIGN_TOP_LEFT, 4, 28);
+    lv_obj_set_style_bg_color(sd_hint_bar, lv_color_hex(0x0F172A), 0);
+    lv_obj_set_style_bg_opa(sd_hint_bar, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(sd_hint_bar, 0, 0);
+    lv_obj_set_style_radius(sd_hint_bar, 5, 0);
+    lv_obj_set_style_pad_all(sd_hint_bar, 0, 0);
+    lv_obj_remove_flag(sd_hint_bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(sd_hint_bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(sd_hint_bar, on_open_gps_tab, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *sdhl = lv_label_create(sd_hint_bar);
+    lv_obj_set_style_text_font(sdhl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(sdhl, lv_color_hex(0xFBBF24), 0);
+    lv_label_set_text(sdhl, "");
+    lv_obj_center(sdhl);
+    lv_obj_add_flag(sd_hint_bar, LV_OBJ_FLAG_HIDDEN);
+
+    // Dải dẫn về Điểm ghim (khi đang bật dẫn về điểm ghim và không có tuyến BLE)
+    wp_banner = lv_obj_create(scr);
+    lv_obj_set_size(wp_banner, 240, 24);
+    lv_obj_align(wp_banner, LV_ALIGN_TOP_LEFT, 4, 28);
+    lv_obj_set_style_bg_color(wp_banner, lv_color_hex(0xB45309), 0);
+    lv_obj_set_style_bg_opa(wp_banner, LV_OPA_90, 0);
+    lv_obj_set_style_border_width(wp_banner, 0, 0);
+    lv_obj_set_style_radius(wp_banner, 6, 0);
+    lv_obj_set_style_pad_all(wp_banner, 0, 0);
+    lv_obj_remove_flag(wp_banner, LV_OBJ_FLAG_SCROLLABLE);
+    wp_banner_lbl = lv_label_create(wp_banner);
+    lv_obj_set_style_text_font(wp_banner_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(wp_banner_lbl, lv_color_white(), 0);
+    lv_label_set_text(wp_banner_lbl, "");
+    lv_obj_center(wp_banner_lbl);
+    lv_obj_add_flag(wp_banner, LV_OBJ_FLAG_HIDDEN);
+
+    // 7. Ô chỉ dẫn rẽ 240x46
     turn_panel = lv_obj_create(scr);
     lv_obj_set_size(turn_panel, 240, 46);
     lv_obj_align(turn_panel, LV_ALIGN_TOP_LEFT, 4, 4);
@@ -2935,7 +3350,7 @@ static void ui_create(lv_display_t *disp)
     lv_obj_remove_flag(turn_panel, LV_OBJ_FLAG_SCROLLABLE);
     turn_icon = lv_canvas_create(turn_panel);
     lv_canvas_set_buffer(turn_icon, turn_icon_buf, 48, 48, LV_COLOR_FORMAT_ARGB8888);
-    lv_obj_set_style_transform_scale(turn_icon, 256 * 40 / 48, 0);      // vẽ 48x48, hiện 40x40
+    lv_obj_set_style_transform_scale(turn_icon, 256 * 40 / 48, 0);
     lv_obj_set_style_transform_pivot_x(turn_icon, 0, 0);
     lv_obj_set_style_transform_pivot_y(turn_icon, 24, 0);
     lv_obj_align(turn_icon, LV_ALIGN_LEFT_MID, 0, 0);
@@ -2943,7 +3358,7 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_style_text_color(lbl_turn_dist, lv_color_white(), 0);
     lv_obj_set_style_text_font(lbl_turn_dist, &lv_font_montserrat_20, 0);
     lv_label_set_long_mode(lbl_turn_dist, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(lbl_turn_dist, 80);                        // "12.5 km" ~75 px
+    lv_obj_set_width(lbl_turn_dist, 80);
     lv_obj_align(lbl_turn_dist, LV_ALIGN_TOP_LEFT, 44, -3);
     lbl_turn_name = lv_label_create(turn_panel);
     lv_obj_set_style_text_color(lbl_turn_name, lv_color_white(), 0);
@@ -2956,57 +3371,205 @@ static void ui_create(lv_display_t *disp)
     lv_obj_set_style_text_font(lbl_remain, &font_vn_12, 0);
     lv_obj_set_style_text_align(lbl_remain, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(lbl_remain, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(lbl_remain, 110);                          // "12.5 km - 125 phút" = 110 px, không chồng khoảng cách
+    lv_obj_set_width(lbl_remain, 110);
     lv_obj_align(lbl_remain, LV_ALIGN_TOP_RIGHT, 0, 0);
     lv_label_set_text(lbl_remain, "");
     lv_obj_add_flag(turn_panel, LV_OBJ_FLAG_HIDDEN);
 
-    // Thanh tên đường đang đi: dải ngang cả màn hình ở cạnh dưới
+    // 8. Thanh tên đường đang đi dưới đáy + bản quyền
     lbl_street = lv_label_create(scr);
     lv_obj_set_style_text_font(lbl_street, &font_vn_16, 0);
     lv_obj_set_style_text_color(lbl_street, lv_color_white(), 0);
     lv_obj_set_style_bg_color(lbl_street, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(lbl_street, LV_OPA_60, 0);
+    lv_obj_set_style_bg_opa(lbl_street, LV_OPA_70, 0);
     lv_obj_set_style_pad_hor(lbl_street, 4, 0);
-    lv_obj_set_style_pad_top(lbl_street, -1, 0);      // chữ dịch lên 2 px so với đệm đều 1 px, giữ nguyên chiều cao dải
+    lv_obj_set_style_pad_top(lbl_street, -1, 0);
     lv_obj_set_style_pad_bottom(lbl_street, 3, 0);
     lv_obj_set_style_text_align(lbl_street, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_size(lbl_street, LCD_W, STREET_H);        // cả chiều ngang màn hình để tên dài vẫn hiện đủ
+    lv_obj_set_size(lbl_street, LCD_W, STREET_H);
     lv_label_set_long_mode(lbl_street, LV_LABEL_LONG_CLIP);
     lv_obj_align(lbl_street, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_add_flag(lbl_street, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *attr = lv_label_create(scr);
     theme_attr = attr;
-    lv_label_set_text(attr, "Tran Tien | (c) OSM");
+    lv_label_set_text(attr, "Tran Tien Pro");
     lv_obj_set_style_text_font(attr, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(attr, lv_color_hex(0x303030), 0);
     lv_obj_set_style_bg_color(attr, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(attr, LV_OPA_70, 0);
     lv_obj_align(attr, LV_ALIGN_BOTTOM_RIGHT, -2, -(STREET_H + 4));
 
-    // Bảng Kiểm tra kết nối GPS & Tiện ích nhanh (bấm nút GPS hoặc thanh trạng thái để mở)
-    gps_panel = lv_obj_create(scr);
-    lv_obj_set_size(gps_panel, 304, 212);
-    lv_obj_center(gps_panel);
-    lv_obj_set_style_bg_color(gps_panel, lv_color_hex(0x111827), 0);
-    lv_obj_set_style_bg_opa(gps_panel, LV_OPA_90, 0);
-    lv_obj_set_style_border_color(gps_panel, lv_color_hex(0x38BDF8), 0);
-    lv_obj_set_style_border_width(gps_panel, 2, 0);
-    lv_obj_set_style_radius(gps_panel, 10, 0);
-    lv_obj_set_style_pad_all(gps_panel, 8, 0);
-    lv_obj_remove_flag(gps_panel, LV_OBJ_FLAG_SCROLLABLE);
+    // =========================================================================
+    // 9. BUỒNG LÁI HUD XE MÁY (VIEW_HUD — Đồng hồ tốc độ lớn + La bàn + Trip/ODO)
+    // =========================================================================
+    hud_layer = lv_obj_create(scr);
+    lv_obj_set_size(hud_layer, LCD_W, LCD_H);
+    lv_obj_set_pos(hud_layer, 0, 0);
+    lv_obj_set_style_bg_color(hud_layer, lv_color_hex(0x090F1A), 0);
+    lv_obj_set_style_border_width(hud_layer, 0, 0);
+    lv_obj_set_style_radius(hud_layer, 0, 0);
+    lv_obj_set_style_pad_all(hud_layer, 0, 0);
+    lv_obj_remove_flag(hud_layer, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *ptitle = lv_label_create(gps_panel);
-    lv_obj_set_style_text_font(ptitle, &font_vn_14, 0);
-    lv_obj_set_style_text_color(ptitle, lv_color_hex(0xE2E8F0), 0);
-    lv_label_set_text(ptitle, "Trần Tiên - Kiểm tra GPS (ES3C28P)");
-    lv_obj_align(ptitle, LV_ALIGN_TOP_MID, 0, 0);
+    // Thanh đầu HUD (hiển thị GPS/Cao/Pin hoặc Thanh chỉ dẫn rẽ)
+    hud_meta_lbl = lv_label_create(hud_layer);
+    lv_obj_set_style_text_font(hud_meta_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(hud_meta_lbl, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_text(hud_meta_lbl, "Novara Trần Tiên PRO");
+    lv_obj_align(hud_meta_lbl, LV_ALIGN_TOP_MID, 0, 4);
 
-    gps_badge = lv_obj_create(gps_panel);
-    lv_obj_set_size(gps_badge, 284, 30);
-    lv_obj_align(gps_badge, LV_ALIGN_TOP_MID, 0, 24);
-    lv_obj_set_style_bg_color(gps_badge, lv_color_hex(0x38BDF8), 0);
+    hud_nav_bar = lv_obj_create(hud_layer);
+    lv_obj_set_size(hud_nav_bar, 312, 24);
+    lv_obj_align(hud_nav_bar, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_style_bg_color(hud_nav_bar, lv_color_hex(0x1D4ED8), 0);
+    lv_obj_set_style_border_width(hud_nav_bar, 0, 0);
+    lv_obj_set_style_radius(hud_nav_bar, 6, 0);
+    lv_obj_set_style_pad_hor(hud_nav_bar, 6, 0);
+    lv_obj_remove_flag(hud_nav_bar, LV_OBJ_FLAG_SCROLLABLE);
+    hud_nav_lbl = lv_label_create(hud_nav_bar);
+    lv_obj_set_style_text_font(hud_nav_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(hud_nav_lbl, lv_color_white(), 0);
+    lv_label_set_long_mode(hud_nav_lbl, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(hud_nav_lbl, 298);
+    lv_obj_center(hud_nav_lbl);
+    lv_obj_add_flag(hud_nav_bar, LV_OBJ_FLAG_HIDDEN);
+
+    // Vòng cung tốc độ bên trái (148x148)
+    hud_arc = lv_arc_create(hud_layer);
+    lv_obj_set_size(hud_arc, 146, 146);
+    lv_obj_set_pos(hud_arc, 8, 34);
+    lv_arc_set_rotation(hud_arc, 135);
+    lv_arc_set_bg_angles(hud_arc, 0, 270);
+    lv_arc_set_range(hud_arc, 0, 120);
+    lv_arc_set_value(hud_arc, 0);
+    lv_obj_remove_style(hud_arc, NULL, LV_PART_KNOB);
+    lv_obj_remove_flag(hud_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(hud_arc, 12, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(hud_arc, 12, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(hud_arc, lv_color_hex(0x1E293B), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(hud_arc, lv_color_hex(0x38BDF8), LV_PART_INDICATOR);
+
+    hud_speed_lbl = lv_label_create(hud_arc);
+    lv_obj_set_style_text_font(hud_speed_lbl, &lv_font_montserrat_38, 0);
+    lv_obj_set_style_text_color(hud_speed_lbl, lv_color_white(), 0);
+    lv_label_set_text(hud_speed_lbl, "--");
+    lv_obj_align(hud_speed_lbl, LV_ALIGN_CENTER, 0, -4);
+
+    hud_limit_lbl = lv_label_create(hud_arc);
+    lv_obj_set_style_text_font(hud_limit_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(hud_limit_lbl, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_text(hud_limit_lbl, "km/h");
+    lv_obj_align(hud_limit_lbl, LV_ALIGN_BOTTOM_MID, 0, -14);
+
+    // Khối La bàn + Giờ VN góc trên phải
+    lv_obj_t *comp_box = lv_obj_create(hud_layer);
+    lv_obj_set_size(comp_box, 154, 48);
+    lv_obj_set_pos(comp_box, 160, 32);
+    lv_obj_set_style_bg_color(comp_box, lv_color_hex(0x111C2D), 0);
+    lv_obj_set_style_border_color(comp_box, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_style_border_width(comp_box, 1, 0);
+    lv_obj_set_style_radius(comp_box, 8, 0);
+    lv_obj_set_style_pad_hor(comp_box, 8, 0);
+    lv_obj_set_style_pad_ver(comp_box, 4, 0);
+    lv_obj_remove_flag(comp_box, LV_OBJ_FLAG_SCROLLABLE);
+
+    hud_dir_lbl = lv_label_create(comp_box);
+    lv_obj_set_style_text_font(hud_dir_lbl, &font_vn_16, 0);
+    lv_obj_set_style_text_color(hud_dir_lbl, lv_color_hex(0x22C55E), 0);
+    lv_label_set_text(hud_dir_lbl, "B");
+    lv_obj_align(hud_dir_lbl, LV_ALIGN_TOP_LEFT, 0, 0);
+
+    hud_deg_lbl = lv_label_create(comp_box);
+    lv_obj_set_style_text_font(hud_deg_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(hud_deg_lbl, lv_color_hex(0xCBD5E1), 0);
+    lv_label_set_text(hud_deg_lbl, "0 deg");
+    lv_obj_align(hud_deg_lbl, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    hud_time_lbl = lv_label_create(comp_box);
+    lv_obj_set_style_text_font(hud_time_lbl, &font_vn_14, 0);
+    lv_obj_set_style_text_color(hud_time_lbl, lv_color_white(), 0);
+    lv_label_set_text(hud_time_lbl, "--:-- VN");
+    lv_obj_align(hud_time_lbl, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    // 4 thẻ Trip Computer (2x2) góc giữa phải
+    lv_obj_t *c1 = make_hud_stat_card(hud_layer, "Chuyến km", &hud_trip_val);
+    lv_obj_set_pos(c1, 160, 86);
+    lv_obj_t *c2 = make_hud_stat_card(hud_layer, "Max km/h", &hud_max_val);
+    lv_obj_set_pos(c2, 240, 86);
+    lv_obj_t *c3 = make_hud_stat_card(hud_layer, "TB km/h", &hud_avg_val);
+    lv_obj_set_pos(c3, 160, 134);
+    lv_obj_t *c4 = make_hud_stat_card(hud_layer, "ODO km", &hud_odo_val);
+    lv_obj_set_pos(c4, 240, 134);
+
+    // Hàng 5 nút nhanh dưới đáy HUD
+    lv_obj_t *hrow = lv_obj_create(hud_layer);
+    lv_obj_set_size(hrow, 314, 38);
+    lv_obj_align(hrow, LV_ALIGN_BOTTOM_MID, 0, -4);
+    lv_obj_set_style_bg_opa(hrow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(hrow, 0, 0);
+    lv_obj_set_style_pad_all(hrow, 0, 0);
+    lv_obj_set_style_pad_column(hrow, 4, 0);
+    lv_obj_set_flex_flow(hrow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hrow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_remove_flag(hrow, LV_OBJ_FLAG_SCROLLABLE);
+
+    make_action_btn(hrow, "Bản đồ", 59, 32, 0x0284C7, on_switch_map, NULL, NULL);
+    make_action_btn(hrow, "Ghim xe", 59, 32, 0x7C3AED, on_wp_quick_pin, NULL, NULL);
+    hud_btn_light = make_action_btn(hrow, "Đèn", 59, 32, 0x1E293B, on_toggle_light, NULL, &hud_light_btn_lbl);
+    make_action_btn(hrow, "Reset", 59, 32, 0x475569, on_reset_trip, NULL, NULL);
+    make_action_btn(hrow, "Menu", 59, 32, 0x16A34A, on_open_menu_btn, NULL, NULL);
+
+    lv_obj_add_flag(hud_layer, LV_OBJ_FLAG_HIDDEN);
+
+    // =========================================================================
+    // 10. TRUNG TÂM ĐIỀU KHIỂN & CHẨN ĐOÁN 4 TAB (Overlay 312x232)
+    // =========================================================================
+    menu_panel = lv_obj_create(scr);
+    lv_obj_set_size(menu_panel, 312, 232);
+    lv_obj_center(menu_panel);
+    lv_obj_set_style_bg_color(menu_panel, lv_color_hex(0x0B1120), 0);
+    lv_obj_set_style_bg_opa(menu_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(menu_panel, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_style_border_width(menu_panel, 2, 0);
+    lv_obj_set_style_radius(menu_panel, 10, 0);
+    lv_obj_set_style_pad_all(menu_panel, 6, 0);
+    lv_obj_remove_flag(menu_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    // Thanh 4 Tab trên cùng + nút X đóng
+    lv_obj_t *tbar = lv_obj_create(menu_panel);
+    lv_obj_set_size(tbar, 296, 30);
+    lv_obj_align(tbar, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_bg_opa(tbar, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(tbar, 0, 0);
+    lv_obj_set_style_pad_all(tbar, 0, 0);
+    lv_obj_set_style_pad_column(tbar, 3, 0);
+    lv_obj_set_flex_flow(tbar, LV_FLEX_FLOW_ROW);
+    lv_obj_remove_flag(tbar, LV_OBJ_FLAG_SCROLLABLE);
+
+    static const char *TAB_NAMES[4] = { "GPS", "Radar", "Xe/Ghim", "Cài đặt" };
+    for (int i = 0; i < 4; i++) {
+        tab_btns[i] = make_action_btn(tbar, TAB_NAMES[i], 62, 28, i == 0 ? 0x0284C7 : 0x1E293B,
+                                      on_tab_click, (void *)(intptr_t)i, NULL);
+    }
+    make_action_btn(tbar, "X", 34, 28, 0xDC2626, on_close_menu_btn, NULL, NULL);
+
+    for (int i = 0; i < 4; i++) {
+        tab_pages[i] = lv_obj_create(menu_panel);
+        lv_obj_set_size(tab_pages[i], 296, 184);
+        lv_obj_align(tab_pages[i], LV_ALIGN_BOTTOM_MID, 0, 0);
+        lv_obj_set_style_bg_opa(tab_pages[i], LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(tab_pages[i], 0, 0);
+        lv_obj_set_style_pad_all(tab_pages[i], 2, 0);
+        lv_obj_remove_flag(tab_pages[i], LV_OBJ_FLAG_SCROLLABLE);
+        if (i != 0) lv_obj_add_flag(tab_pages[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // --- TAB 0: KIỂM TRA KẾT NỐI GPS CHUYÊN SÂU ---
+    gps_badge = lv_obj_create(tab_pages[0]);
+    lv_obj_set_size(gps_badge, 290, 28);
+    lv_obj_align(gps_badge, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_bg_color(gps_badge, lv_color_hex(0x0284C7), 0);
     lv_obj_set_style_border_width(gps_badge, 0, 0);
     lv_obj_set_style_radius(gps_badge, 6, 0);
     lv_obj_set_style_pad_all(gps_badge, 0, 0);
@@ -3017,49 +3580,149 @@ static void ui_create(lv_display_t *disp)
     lv_label_set_text(gps_badge_lbl, "ĐANG DÒ 4 CHÂN GPS...");
     lv_obj_center(gps_badge_lbl);
 
-    gps_info1 = lv_label_create(gps_panel);
-    lv_obj_set_width(gps_info1, 284);
+    gps_info1 = lv_label_create(tab_pages[0]);
+    lv_obj_set_width(gps_info1, 290);
     lv_label_set_long_mode(gps_info1, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(gps_info1, &font_vn_12, 0);
     lv_obj_set_style_text_color(gps_info1, lv_color_hex(0x93C5FD), 0);
-    lv_obj_align(gps_info1, LV_ALIGN_TOP_LEFT, 2, 62);
-    lv_label_set_text(gps_info1, "");
+    lv_obj_set_pos(gps_info1, 2, 34);
 
-    gps_info2 = lv_label_create(gps_panel);
-    lv_obj_set_width(gps_info2, 284);
+    gps_info2 = lv_label_create(tab_pages[0]);
+    lv_obj_set_width(gps_info2, 290);
     lv_label_set_long_mode(gps_info2, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(gps_info2, &font_vn_12, 0);
     lv_obj_set_style_text_color(gps_info2, lv_color_white(), 0);
-    lv_obj_align(gps_info2, LV_ALIGN_TOP_LEFT, 2, 86);
-    lv_label_set_text(gps_info2, "");
+    lv_obj_set_pos(gps_info2, 2, 56);
 
-    gps_info3 = lv_label_create(gps_panel);
-    lv_obj_set_width(gps_info3, 284);
+    // Thanh cường độ sóng SNR dB trực quan
+    gps_snr_lbl = lv_label_create(tab_pages[0]);
+    lv_obj_set_style_text_font(gps_snr_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(gps_snr_lbl, lv_color_hex(0xFDE047), 0);
+    lv_label_set_text(gps_snr_lbl, "Sóng 0 dB");
+    lv_obj_set_pos(gps_snr_lbl, 2, 80);
+
+    gps_snr_bar = lv_bar_create(tab_pages[0]);
+    lv_obj_set_size(gps_snr_bar, 206, 12);
+    lv_obj_set_pos(gps_snr_bar, 84, 83);
+    lv_bar_set_range(gps_snr_bar, 0, 50);
+    lv_obj_set_style_bg_color(gps_snr_bar, lv_color_hex(0x1E293B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(gps_snr_bar, lv_color_hex(0x22C55E), LV_PART_INDICATOR);
+
+    gps_info3 = lv_label_create(tab_pages[0]);
+    lv_obj_set_width(gps_info3, 290);
     lv_label_set_long_mode(gps_info3, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(gps_info3, &font_vn_12, 0);
     lv_obj_set_style_text_color(gps_info3, lv_color_hex(0xCBD5E1), 0);
-    lv_obj_align(gps_info3, LV_ALIGN_TOP_LEFT, 2, 110);
-    lv_label_set_text(gps_info3, "");
+    lv_obj_set_pos(gps_info3, 2, 104);
 
-    lv_obj_t *row = lv_obj_create(gps_panel);
-    lv_obj_set_size(row, 286, 38);
-    lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -2);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_set_style_pad_column(row, 4, 0);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *grow = lv_obj_create(tab_pages[0]);
+    lv_obj_set_size(grow, 292, 36);
+    lv_obj_align(grow, LV_ALIGN_BOTTOM_MID, 0, -2);
+    lv_obj_set_style_bg_opa(grow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(grow, 0, 0);
+    lv_obj_set_style_pad_all(grow, 0, 0);
+    lv_obj_set_style_pad_column(grow, 5, 0);
+    lv_obj_set_flex_flow(grow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(grow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_remove_flag(grow, LV_OBJ_FLAG_SCROLLABLE);
 
-    make_panel_btn(row, "Dò lại", 0x0284C7, on_gps_rescan, NULL);
-    make_panel_btn(row, "SIM", 0xD97706, on_toggle_sim_btn, &gps_btn_sim_lbl);
-    make_panel_btn(row, "Đèn", 0x16A34A, on_toggle_light_btn, &gps_btn_light_lbl);
-    make_panel_btn(row, "Đêm", 0x475569, on_toggle_theme_btn, &gps_btn_theme_lbl);
-    make_panel_btn(row, "Đóng", 0xDC2626, on_close_gps_panel, NULL);
+    make_action_btn(grow, "Dò lại GPS", 92, 32, 0x0284C7, on_gps_rescan, NULL, NULL);
+    make_action_btn(grow, "Chạy SIM", 92, 32, 0xD97706, on_toggle_sim, NULL, &gps_btn_sim_lbl);
+    make_action_btn(grow, "Mở HUD", 92, 32, 0x16A34A, on_switch_hud, NULL, NULL);
 
-    lv_obj_add_flag(gps_panel, LV_OBJ_FLAG_HIDDEN);
+    // --- TAB 1: RADAR CHỐNG TRỘM (IO3) & CÒI LOA ES8311 ---
+    rad_badge = lv_obj_create(tab_pages[1]);
+    lv_obj_set_size(rad_badge, 290, 30);
+    lv_obj_align(rad_badge, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_bg_color(rad_badge, lv_color_hex(0x334155), 0);
+    lv_obj_set_style_border_width(rad_badge, 0, 0);
+    lv_obj_set_style_radius(rad_badge, 6, 0);
+    lv_obj_set_style_pad_all(rad_badge, 0, 0);
+    lv_obj_remove_flag(rad_badge, LV_OBJ_FLAG_SCROLLABLE);
+    rad_badge_lbl = lv_label_create(rad_badge);
+    lv_obj_set_style_text_font(rad_badge_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(rad_badge_lbl, lv_color_white(), 0);
+    lv_label_set_text(rad_badge_lbl, "RADAR IO3: VẮNG NGƯỜI");
+    lv_obj_center(rad_badge_lbl);
 
+    rad_arm_btn = make_action_btn(tab_pages[1], "Bật khóa trộm", 140, 44, 0x16A34A, on_radar_arm, NULL, &rad_arm_lbl);
+    lv_obj_set_pos(rad_arm_btn, 2, 42);
+    rad_siren_btn = make_action_btn(tab_pages[1], "Thử còi (2.5s)", 140, 44, 0x0284C7, on_radar_siren, NULL, &rad_siren_lbl);
+    lv_obj_set_pos(rad_siren_btn, 150, 42);
+
+    lv_obj_t *rt1 = make_action_btn(tab_pages[1], "Còi: Còi hú", 112, 44, 0x1E293B, on_rad_tone, NULL, &rad_tone_lbl);
+    lv_obj_set_pos(rt1, 2, 98);
+    lv_obj_t *rt2 = make_action_btn(tab_pages[1], "Âm: To", 84, 44, 0x1E293B, on_rad_vol, NULL, &rad_vol_lbl);
+    lv_obj_set_pos(rt2, 120, 98);
+    lv_obj_t *rt3 = make_action_btn(tab_pages[1], "Hú: 15s", 80, 44, 0x1E293B, on_rad_dur, NULL, &rad_dur_lbl);
+    lv_obj_set_pos(rt3, 210, 98);
+
+    lv_obj_t *rhint = lv_label_create(tab_pages[1]);
+    lv_obj_set_style_text_font(rhint, &font_vn_12, 0);
+    lv_obj_set_style_text_color(rhint, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_text(rhint, "Radar IO3 | Loa ES8311 tự ngắt chống ù");
+    lv_obj_align(rhint, LV_ALIGN_BOTTOM_MID, 0, -4);
+
+    // --- TAB 2: XE, ĐÈN IO2 & GHIM ĐIỂM YÊU THÍCH ---
+    veh_light_btn = make_action_btn(tab_pages[2], "Đèn IO2: TẮT", 142, 32, 0x334155, on_toggle_light, NULL, &veh_light_lbl);
+    lv_obj_set_pos(veh_light_btn, 2, 0);
+    lv_obj_t *rtrip = make_action_btn(tab_pages[2], "Reset Trip", 72, 32, 0x475569, on_reset_trip, NULL, NULL);
+    lv_obj_set_pos(rtrip, 148, 0);
+    lv_obj_t *rodo = make_action_btn(tab_pages[2], "Xóa ODO", 66, 32, 0x7F1D1D, on_reset_odo, NULL, NULL);
+    lv_obj_set_pos(rodo, 224, 0);
+
+    veh_trip_lbl = lv_label_create(tab_pages[2]);
+    lv_obj_set_style_text_font(veh_trip_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(veh_trip_lbl, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_pos(veh_trip_lbl, 2, 38);
+
+    for (int i = 0; i < MAX_WAYPOINTS; i++) {
+        int y = 64 + i * 38;
+        wp_row_lbl[i] = lv_label_create(tab_pages[2]);
+        lv_obj_set_style_text_font(wp_row_lbl[i], &font_vn_12, 0);
+        lv_obj_set_style_text_color(wp_row_lbl[i], lv_color_white(), 0);
+        lv_obj_set_width(wp_row_lbl[i], 156);
+        lv_label_set_long_mode(wp_row_lbl[i], LV_LABEL_LONG_CLIP);
+        lv_obj_set_pos(wp_row_lbl[i], 2, y + 7);
+
+        lv_obj_t *bs = make_action_btn(tab_pages[2], "Ghim", 60, 30, 0x7C3AED, on_wp_save, (void *)(intptr_t)i, NULL);
+        lv_obj_set_pos(bs, 162, y);
+        lv_obj_t *bg = make_action_btn(tab_pages[2], "Về", 62, 30, 0x0284C7, on_wp_go, (void *)(intptr_t)i, &wp_go_btn_lbl[i]);
+        lv_obj_set_pos(bg, 228, y);
+    }
+
+    // --- TAB 3: CÀI ĐẶT & CHẨN ĐOÁN HỆ THỐNG ---
+    lv_obj_t *cb1 = make_action_btn(tab_pages[3], "Nền: Ngày", 92, 34, 0x1E293B, on_cfg_theme, NULL, &cfg_theme_lbl);
+    lv_obj_set_pos(cb1, 2, 0);
+    lv_obj_t *cb2 = make_action_btn(tab_pages[3], "Tự đêm: TẮT", 96, 34, 0x1E293B, on_cfg_autonight, NULL, &cfg_autonight_lbl);
+    lv_obj_set_pos(cb2, 98, 0);
+    lv_obj_t *cb3 = make_action_btn(tab_pages[3], "Loa rẽ: BẬT", 92, 34, 0x1E293B, on_cfg_sound, NULL, &cfg_sound_lbl);
+    lv_obj_set_pos(cb3, 198, 0);
+
+    lv_obj_t *cb4 = make_action_btn(tab_pages[3], "Báo >60", 142, 34, 0x1E293B, on_cfg_speed_limit, NULL, &cfg_spd_lbl);
+    lv_obj_set_pos(cb4, 2, 42);
+    lv_obj_t *cb5 = make_action_btn(tab_pages[3], "LED: BẬT", 142, 34, 0x1E293B, on_cfg_led, NULL, &cfg_led_lbl);
+    lv_obj_set_pos(cb5, 148, 42);
+
+    lv_obj_t *sbox = lv_obj_create(tab_pages[3]);
+    lv_obj_set_size(sbox, 288, 92);
+    lv_obj_align(sbox, LV_ALIGN_BOTTOM_MID, 0, -2);
+    lv_obj_set_style_bg_color(sbox, lv_color_hex(0x111C2D), 0);
+    lv_obj_set_style_border_color(sbox, lv_color_hex(0x1E3A5F), 0);
+    lv_obj_set_style_border_width(sbox, 1, 0);
+    lv_obj_set_style_radius(sbox, 6, 0);
+    lv_obj_set_style_pad_all(sbox, 6, 0);
+    lv_obj_remove_flag(sbox, LV_OBJ_FLAG_SCROLLABLE);
+
+    cfg_sys_lbl = lv_label_create(sbox);
+    lv_obj_set_width(cfg_sys_lbl, 274);
+    lv_obj_set_style_text_font(cfg_sys_lbl, &font_vn_12, 0);
+    lv_obj_set_style_text_color(cfg_sys_lbl, lv_color_hex(0xCBD5E1), 0);
+    lv_label_set_text(cfg_sys_lbl, "Novara Pro v2.0");
+
+    lv_obj_add_flag(menu_panel, LV_OBJ_FLAG_HIDDEN);
+
+    // Đăng ký timer & sự kiện màn hình
     lv_display_add_event_cb(disp, on_refr_start, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(disp, on_refr_ready, LV_EVENT_REFR_READY, NULL);
     lv_timer_create(on_follow_timer, 33, NULL);
@@ -3068,122 +3731,114 @@ static void ui_create(lv_display_t *disp)
     reload_all();
 }
 
-// ---------- Giao diện ngày/đêm ----------
-void theme_apply(void)
+// ---------- Giao diện Ngày/Đêm ----------
+static void theme_apply(void)
 {
     const bool n = theme_night;
-    lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(n ? 0x101216 : 0xE0E0E0), 0);
+    lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(n ? 0x10161D : 0xDCEAF2), 0);
     for (int i = 0; i < theme_btn_n; i++) {
-        lv_obj_set_style_bg_color(theme_btns[i], n ? lv_color_hex(0x2A2F38) : lv_theme_get_color_primary(NULL), 0);
-        lv_obj_set_style_text_color(theme_btns[i], n ? lv_color_hex(0xD0D4DC) : lv_color_white(), 0);
+        lv_obj_set_style_bg_color(theme_btns[i], n ? lv_color_hex(0x1E293B) : lv_color_hex(0x0284C7), 0);
+        lv_obj_set_style_text_color(theme_btns[i], n ? lv_color_hex(0xE2E8F0) : lv_color_white(), 0);
     }
-    for (int k = 0; k < MAX_LABELS; k++) {       // tên đường trên bản đồ
+    for (int k = 0; k < MAX_LABELS; k++) {
         lv_obj_set_style_text_color(lbl_pool[k], lv_color_hex(n ? 0xE6E6E6 : 0x202020), 0);
         lv_obj_set_style_bg_color(lbl_pool[k], n ? lv_color_black() : lv_color_white(), 0);
     }
     lv_obj_set_style_text_color(theme_attr, lv_color_hex(n ? 0xB0B0B0 : 0x303030), 0);
     lv_obj_set_style_bg_color(theme_attr, n ? lv_color_black() : lv_color_white(), 0);
-    lv_opa_t dark = n ? LV_OPA_80 : LV_OPA_60;   // các hộp nền đen
+    lv_opa_t dark = n ? LV_OPA_80 : LV_OPA_70;
     lv_obj_set_style_bg_opa(theme_box, dark, 0);
     lv_obj_set_style_bg_opa(lbl_status, dark, 0);
     lv_obj_set_style_bg_opa(lbl_street, dark, 0);
-    lv_obj_set_style_text_color(lbl_speed, lv_color_hex(n ? 0xD8D8D8 : 0xFFFFFF), 0);
-    lv_obj_set_style_text_color(lbl_street, lv_color_hex(n ? 0xD8D8D8 : 0xFFFFFF), 0);
-    lv_obj_set_style_text_color(theme_unit, lv_color_hex(n ? 0x808080 : 0xA0A0A0), 0);
+    lv_obj_set_style_text_color(lbl_speed, lv_color_white(), 0);
+    lv_obj_set_style_text_color(lbl_street, lv_color_white(), 0);
+    lv_obj_set_style_text_color(theme_unit, lv_color_hex(n ? 0x94A3B8 : 0xCBD5E1), 0);
     lv_obj_set_style_bg_color(turn_panel, lv_color_hex(n ? 0x12284F : 0x1E4FB0), 0);
 }
 
-static void theme_load(void)
-{
-    nvs_flash_init();              // ble_nav_init sẽ xử lý trường hợp cần xoá NVS
-    nvs_handle_t h;
-    uint8_t v = 0;
-    if (nvs_open("nav", NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, "night", &v);
-        nvs_close(h);
-    }
-    theme_night = v != 0;
-    ESP_LOGI(TAG, "Giao dien: %s", theme_night ? "dem" : "ngay");
-}
-
-// Đổi giao diện: xoá cache tile rồi ghép lại ảnh bản đồ; thư mục tile chọn trong load_tile theo bit đêm của khoá
 void nav_set_theme(bool night)
 {
-    if (night == theme_night) return;
+    if (!map_img || night == theme_night) return;
     lvgl_port_lock(0);
     theme_night = night;
     xSemaphoreTake(cache_mtx, portMAX_DELAY);
-    for (int i = 0; i < CACHE_N; i++) {
-        if (cache[i].state != T_LOADING) cache[i].state = T_FREE;
-    }
+    for (int i = 0; i < CACHE_N; i++) if (cache[i].state != T_LOADING) cache[i].state = T_FREE;
     req_n = 0;
     xSemaphoreGive(cache_mtx);
     theme_apply();
     reload_all();
     lvgl_port_unlock();
-    nvs_handle_t h;
-    if (nvs_open("nav", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "night", night);
-        nvs_commit(h);
-        nvs_close(h);
-    }
-    ESP_LOGI(TAG, "Giao dien: %s", night ? "dem" : "ngay");
-    log_event("giao dien %s", night ? "dem" : "ngay");
+    app_prefs_save_cfg();
 }
 
-static void es3c28p_aux_init(void)
-{
-    // Tắt khuếch đại loa FM8002E (active LOW -> HIGH = tắt tiếng, tránh ù)
-    gpio_set_level(PIN_AMP_EN, 1);
-    gpio_config_t amp = { .mode = GPIO_MODE_OUTPUT, .pin_bit_mask = 1ULL << PIN_AMP_EN };
-    gpio_config(&amp);
-
-    // Khởi tạo relay đèn IO2 ở trạng thái TẮT an toàn (active LOW -> HIGH = TẮT)
-    gpio_set_level(PIN_LIGHT_RELAY, 1);
-    gpio_config_t relay = {
-        .mode = GPIO_MODE_OUTPUT,
-        .pin_bit_mask = 1ULL << PIN_LIGHT_RELAY,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-    };
-    gpio_config(&relay);
-    light_on = false;
-
-    // Khởi tạo ADC đọc mức pin trên IO9
-    adc_unit_t unit;
-    if (adc_oneshot_io_to_channel(PIN_BAT_ADC, &unit, &bat_adc_chan) == ESP_OK) {
-        adc_oneshot_unit_init_cfg_t init_cfg = { .unit_id = unit };
-        if (adc_oneshot_new_unit(&init_cfg, &bat_adc) == ESP_OK) {
-            adc_oneshot_chan_cfg_t ch_cfg = {
-                .atten = ADC_ATTEN_DB_12,
-                .bitwidth = ADC_BITWIDTH_DEFAULT,
-            };
-            if (adc_oneshot_config_channel(bat_adc, bat_adc_chan, &ch_cfg) == ESP_OK) {
-                bat_adc_ready = true;
-            }
-        }
-    }
-}
-
+// ---------- Khởi động an toàn 100% (LCD -> Splash -> Bật BL -> Cảm ứng -> Loa/Radar -> SD -> GPS -> BLE) ----------
 void app_main(void)
 {
-    es3c28p_aux_init();
-    sd_bus_init();
-    sd_ok = sd_try_mount();      // nếu lỗi, task loader sẽ thử mount lại
-    theme_load();
-    lv_display_t *disp = display_init();
+    // 1. NVS an toàn ngay đầu (tự xử lý nếu nạp đè từ firmware Arduino cũ)
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        nvs_err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(nvs_err);
+    app_prefs_load();
 
+    // 2. Phần cứng phụ trợ (tắt amp IO1 chống ù, tắt relay IO2, ADC pin, nút BOOT, LED RGB)
+    hw_early_init();
+
+    // 3. Khởi tạo màn hình ILI9341V ES3C28P TRƯỚC SD/BLE (DMA sạch, chuỗi lệnh chuẩn, xóa GRAM nền tối)
+    lv_display_t *disp = hw_display_init();
+
+    // 4. Vẽ Splash Screen thương hiệu "NOVARA TRẦN TIÊN PRO" xuống GRAM rồi MỚI bật đèn nền -> 0% màn trắng!
+    lvgl_port_lock(0);
+    splash_create(disp);
+    lvgl_port_unlock();
+    vTaskDelay(pdMS_TO_TICKS(50));
+    hw_backlight_set(true);
+
+    // 5. Khởi tạo Cảm ứng điện dung FT6336G & I2C0 dùng chung
+    splash_step(disp, 30, "Khởi tạo cảm ứng FT6336G & I2C0...");
+    lvgl_port_lock(0);
+    hw_i2c_touch_init();
+    lvgl_port_unlock();
+
+    // 6. Khởi tạo Loa ES8311 + I2S0 + Radar chống trộm LD2401C (IO3)
+    splash_step(disp, 50, "Khởi tạo loa ES8311 & Radar chống trộm...");
+    hw_audio_radar_init();
+    hw_play_chime(CHIME_BOOT_OK);
+
+    // 7. Khởi tạo thẻ MicroSD (SDIO 1-bit) + Cache PSRAM 32 tile + Dữ liệu tên đường
+    splash_step(disp, 70, "Kiểm tra thẻ MicroSD & bản đồ...");
+    sd_ok = sd_try_mount();
+    if (sd_ok) navmap_present();
     cache_init();
     streets_init();
-    lvgl_port_lock(0);
-    touch_init();
-    ui_create(disp);
-    theme_apply();
-    lvgl_port_unlock();
+
+    // 8. Khởi tạo Logger CSV & Tự dò GPS 4 chân
+    splash_step(disp, 88, "Bật tự dò GPS 4 chân an toàn...");
     log_init();
     gps_init();
+
+    splash_step(disp, 100, sd_ok ? "Sẵn sàng! Đang mở bản đồ Trần Tiên..." : "Sẵn sàng (chưa gắn thẻ SD)...");
+    vTaskDelay(pdMS_TO_TICKS(600));
+
+    // 9. Xóa Splash và dựng toàn bộ giao diện chính Novara Trần Tiên PRO trước khi mở BLE
+    lvgl_port_lock(0);
+    if (splash_scr) {
+        lv_obj_del(splash_scr);
+        splash_scr = NULL;
+        splash_bar = NULL;
+        splash_status = NULL;
+    }
+    ui_create(disp);
+    theme_apply();
+    lv_refr_now(disp);
+    lvgl_port_unlock();
+
+    // 10. Khởi tạo BLE "NavESP" sau khi toàn bộ UI đã sẵn sàng (tránh race condition khi điện thoại tự nối lại)
     ble_nav_init();
-    ESP_LOGI(TAG, "Novara Tran Tien (ES3C28P) - RAM noi %u KB, PSRAM %u KB",
+
+    ESP_LOGI(TAG, "Novara Tran Tien PRO v2.0 san sang - RAM noi %u KB, PSRAM %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-    ESP_LOGI(TAG, "Started");
 }
