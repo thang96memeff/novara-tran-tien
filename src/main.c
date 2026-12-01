@@ -2935,7 +2935,7 @@ static void update_menu_content(const gps_data_t *g, const gps_diag_t *d)
 
         int mv = hw_battery_mv(), pct = hw_battery_percent();
         lv_label_set_text_fmt(cfg_sys_lbl,
-                              "Novara Pro v3.1 | Pin %d%% (%d.%02dV) | Lưu %d/%d\n"
+                              "Novara Pro v3.1.1 | Pin %d%% (%d.%02dV) | Lưu %d/%d\n"
                               "Flash: BMT(%d tile) + LĐ(%d POI) | SD: %s\n"
                               "RAM: %u KB | PSRAM: %u KB | Loa: %s",
                               pct, mv / 1000, (mv % 1000) / 10, saved_count(), MAX_SAVED_PLACES,
@@ -3575,7 +3575,7 @@ static void splash_create(lv_display_t *disp)
     lv_obj_t *badge = lv_label_create(card);
     lv_obj_set_style_text_font(badge, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(badge, lv_color_hex(0x38BDF8), 0);
-    lv_label_set_text(badge, "NOVARA PRO v3.1  |  ES3C28P");
+    lv_label_set_text(badge, "NOVARA PRO v3.1.1  |  ES3C28P");
     lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 8);
 
     lv_obj_t *brand = lv_label_create(card);
@@ -4263,8 +4263,9 @@ void app_main(void)
     lvgl_port_lock(0);
     splash_create(disp);
     lvgl_port_unlock();
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(60));
     hw_backlight_set(true);
+    vTaskDelay(pdMS_TO_TICKS(40));
 
     // 2. Cảm ứng FT6336G & I2C0
     splash_step(disp, 25, "Khởi tạo cảm ứng FT6336G...");
@@ -4272,10 +4273,9 @@ void app_main(void)
     hw_i2c_touch_init();
     lvgl_port_unlock();
 
-    // 3. Loa ES8311 & Radar chống trộm IO3
+    // 3. Loa ES8311 & Radar chống trộm IO3 (tắt amp FM8002E trước, chỉ phát chime sau khi BLE/UI ổn định)
     splash_step(disp, 42, "Khởi tạo loa ES8311 & Radar chống trộm...");
     hw_audio_radar_init();
-    hw_play_chime(CHIME_BOOT_OK);
 
     // 4. Nạp cả 2 gói bản đồ nhúng trực tiếp trong Flash ESP32-S3 (Buôn Ma Thuột HD + Lâm Đồng 20km A*)
     splash_step(disp, 56, "Nạp bản đồ HD & Vector từ bộ nhớ ESP32...");
@@ -4307,7 +4307,9 @@ void app_main(void)
     lvgl_port_unlock();
 
     ble_nav_init();
-    ESP_LOGI(TAG, "Novara Pro v3.1 OK - FPK=%d (%d tiles), NVM=%d (%d POI), Saved=%d, RAM=%u KB, PSRAM=%u KB",
+    vTaskDelay(pdMS_TO_TICKS(60));
+    hw_play_chime(CHIME_BOOT_OK);
+    ESP_LOGI(TAG, "Novara Pro v3.1.1 OK - FPK=%d (%d tiles), NVM=%d (%d POI), Saved=%d, RAM=%u KB, PSRAM=%u KB",
              fpk_ok, flash_pak_total_tiles(), nvm_ok, nvm_place_count(), saved_count(),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));

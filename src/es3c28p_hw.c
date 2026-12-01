@@ -23,6 +23,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "hal/brownout_ll.h"
 #include "nvs.h"
 
 static const char *TAG = "es3c28p_hw";
@@ -147,6 +148,12 @@ void hw_led_set_enabled(bool en)
 // ===== Khởi tạo sớm ngoại vi ES3C28P =====
 void hw_early_init(void)
 {
+    // Xóa cờ analog BOD do bootloader bật để tránh sụt áp tức thời gây RTC_SW_SYS_RST trên nguồn USB
+    brownout_ll_bod_enable(false);
+    brownout_ll_ana_reset_enable(false);
+    brownout_ll_intr_enable(false);
+    brownout_ll_intr_clear();
+
     hw_prefs_load();
 
     // Tắt hoàn toàn Amp FM8002E (active LOW -> HIGH = tắt tiếng, chống ù ngay lúc bật nguồn)
@@ -244,7 +251,7 @@ static const lcd_cmd_t ES3C28P_ILI9341V_INIT[] = {
     { 0x29,  0, { 0 }, 120 },                                                          // DISPON + 120ms
 };
 
-static void lcd_clear_gram_dark(esp_lcd_panel_handle_t panel, uint16_t rgb565_be)
+static void lcd_clear_gram_dark(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io, uint16_t rgb565_be)
 {
     const int strip_h = 20;
     uint16_t *line = heap_caps_malloc(LCD_W * strip_h * sizeof(uint16_t), MALLOC_CAP_DMA);
@@ -254,7 +261,9 @@ static void lcd_clear_gram_dark(esp_lcd_panel_handle_t panel, uint16_t rgb565_be
         int y2 = (y + strip_h > LCD_H) ? LCD_H : (y + strip_h);
         esp_lcd_panel_draw_bitmap(panel, 0, y, LCD_W, y2, line);
     }
-    vTaskDelay(pdMS_TO_TICKS(30));
+    // 153.6 KB @ 26 MHz SPI mất ~48 ms; tx_param(NOP) đợi sạch hàng đợi DMA trước khi giải phóng buffer
+    vTaskDelay(pdMS_TO_TICKS(60));
+    esp_lcd_panel_io_tx_param(io, 0x00, NULL, 0);
     heap_caps_free(line);
 }
 
@@ -324,9 +333,7 @@ lv_display_t *hw_display_init(void)
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, false, false));
 
     // 5. Xóa toàn bộ GRAM 320x240 về nền xanh đen tối #0B1120 (RGB565 0x0884 -> byte-swapped 0x8408)
-    lcd_clear_gram_dark(panel, 0x8408);
-    // Đợi hoàn tất mọi giao dịch SPI DMA trước khi bàn giao IO cho LVGL port
-    esp_lcd_panel_io_tx_param(io, 0x00, NULL, 0);
+    lcd_clear_gram_dark(panel, io, 0x8408);
 
     // 6. Khởi tạo LVGL port với stack rộng 12 KB và buffer DMA an toàn (không bao giờ trả NULL)
     lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
@@ -579,9 +586,9 @@ static void play_chime_now(nav_chime_t ch)
         play_tone_ms(0, 45, 0);
         play_tone_ms(2200.0f, 70, amp);
         break;
-    case CHIME_BOOT_OK:       // Âm chào khởi động êm ái
-        play_tone_ms(880.0f, 70, amp * 0.7f);
-        play_tone_ms(1318.5f, 95, amp * 0.75f);
+    case CHIME_BOOT_OK:       // Âm chào khởi động êm ái (giảm đỉnh dòng FM8002E)
+        play_tone_ms(880.0f, 65, amp * 0.50f);
+        play_tone_ms(1318.5f, 85, amp * 0.55f);
         break;
     case CHIME_ARMED:         // Bíp xác nhận khóa chống trộm
         play_tone_ms(1760.0f, 65, amp);
